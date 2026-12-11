@@ -121,6 +121,12 @@ export interface Seat {
   z: number;
   /** Server-authoritative status (synced via /api/seats). */
   status: SeatStatus;
+  /**
+   * Opaque key back to the source DOM node. Only set when the seat came from an
+   * external seat map (the District extension bridge), so a click in 3D can be
+   * applied to the real page.
+   */
+  domKey?: string;
   /** Final geometry quality score 0–100. */
   score: number;
   /** True for the single best available seat. */

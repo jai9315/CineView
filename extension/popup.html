@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CineView 3D</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        width: 300px;
+        background: #0b0d12;
+        color: #f4f6fb;
+        font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+          Roboto, sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 14px 14px 10px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      }
+      .dot {
+        width: 10px; height: 10px; border-radius: 99px; background: #eb4d4b;
+        box-shadow: 0 0 10px rgba(235, 77, 75, 0.85);
+      }
+      h1 { margin: 0; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; }
+      main { padding: 12px 14px 14px; display: grid; gap: 11px; }
+      p { margin: 0; color: rgba(244, 246, 251, 0.55); font-size: 11.5px; }
+      label { display: grid; gap: 5px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: rgba(244,246,251,.5); }
+      input[type="url"] {
+        width: 100%; padding: 7px 9px; border-radius: 7px;
+        border: 1px solid rgba(255,255,255,.14);
+        background: rgba(255,255,255,.04); color: #f4f6fb;
+        font: inherit; font-size: 11.5px;
+      }
+      input[type="url"]:focus { outline: none; border-color: rgba(255,255,255,.32); }
+      .row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: rgba(244,246,251,.7); }
+      button {
+        width: 100%; padding: 9px 12px; border: 0; border-radius: 8px;
+        background: linear-gradient(135deg, #eb4d4b, #c0392b);
+        color: #fff; font: 700 12px/1 inherit; cursor: pointer;
+      }
+      button:hover { filter: brightness(1.08); }
+      .status { font-size: 11px; min-height: 15px; color: #fbbf24; }
+      .hint { font-size: 10.5px; color: rgba(244,246,251,.35); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="dot"></span>
+      <h1>CineView 3D</h1>
+    </header>
+    <main>
+      <p>
+        Opens the seat map you are looking at as a real-time 3D auditorium — the
+        exact rows, aisles and booked seats from the page.
+      </p>
+      <label>
+        Viewer URL
+        <input id="viewer" type="url" spellcheck="false" />
+      </label>
+      <div class="row">
+        <input id="auto" type="checkbox" />
+        <label for="auto" style="text-transform:none;letter-spacing:normal;font-size:11.5px;color:rgba(244,246,251,.7)">Open 3D automatically on seat pages</label>
+      </div>
+      <button id="open">View this seat map in 3D</button>
+      <div class="status" id="status"></div>
+      <p class="hint">
+        Works on district.in seat-layout pages. The button also appears in the
+        corner of supported pages.
+      </p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
