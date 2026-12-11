@@ -32,23 +32,33 @@ export type {
 
 /* ----------------------------- shared geometry ---------------------------- */
 
-/** Seat / human geometry constants (metres) — identical in every auditorium. */
+/**
+ * Seat / human geometry constants (metres) — identical in every auditorium.
+ *
+ * The human numbers describe an average seated adult of 1.74 m standing height
+ * (Anthro4D / ANSUR style anthropometry) compressed by a cinema recline:
+ *   seat pan       0.43 m above the riser
+ *   seated eye     1.13 m above the riser  → 1.11–1.22 m across the population
+ *   head top       1.25 m above the riser  → skull 0.19 × 0.23 m
+ *   shoulder span  0.44 m                  → head is ~1/3 of shoulder width
+ */
 export const SEAT_GEOMETRY = {
   /** Cushion-top height above the floor for a seat base. */
-  seatHeight: 0.45,
+  seatHeight: 0.43,
   /** Eye height above the cushion (used for first-person & scoring). */
-  eyeAboveCushion: 1.15,
-  /** Top of a seated person's head above the floor. */
-  headTopAboveFloor: 1.45,
+  eyeAboveCushion: 0.7,
+  /** Eye height above the floor riser (1.13 m). */
+  eyeAboveFloor: 1.13,
+  /** Top of a seated person's head above the floor riser (skull + hair). */
+  headTopAboveFloor: 1.25,
   /** Horizontal width of a single seat. */
   width: 0.5,
   /** Depth of a single seat (pan + back). */
   depth: 0.55,
 } as const;
 
-/** Eye position above the floor for a seated person. */
-export const EYE_ABOVE_FLOOR =
-  SEAT_GEOMETRY.seatHeight + SEAT_GEOMETRY.eyeAboveCushion; // 1.60 m
+/** Eye position above the floor for a seated person (1.13 m). */
+export const EYE_ABOVE_FLOOR = SEAT_GEOMETRY.eyeAboveFloor;
 
 /* ------------------------------- presets --------------------------------- */
 

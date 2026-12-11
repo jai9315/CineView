@@ -1,22 +1,75 @@
 "use client";
 
-import { Canvas } from "@react-three/fiber";
+import { useEffect } from "react";
+import { Canvas, useThree } from "@react-three/fiber";
+import { Environment } from "@react-three/drei";
 import * as THREE from "three";
+import { RectAreaLightUniformsLib, RoomEnvironment } from "three-stdlib";
 import CinemaEnvironment from "./CinemaEnvironment";
 import Screen3D from "./Screen3D";
 import Seats3D from "./Seats3D";
 import CameraRig from "./CameraRig";
+import { getPreset } from "@/config/theatreConfig";
+import { useTheatreStore } from "@/store/useTheatreStore";
+
+/**
+ * Procedural IBL. Without an environment map, `MeshStandardMaterial` has no
+ * specular information and leather/metal read as flat matte cardboard — which
+ * is exactly the "cartoonish" look we are replacing. A PMREM-filtered room
+ * gives every chair subtle highlights for free, with no downloaded HDRI.
+ */
+function StudioEnvironment() {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+
+  useEffect(() => {
+    // RectAreaLight (the screen bounce) needs its LTC lookup tables uploaded
+    // once, otherwise it contributes nothing at all and renders pure black.
+    RectAreaLightUniformsLib.init();
+
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const env = pmrem.fromScene(RoomEnvironment(), 0.06);
+    scene.environment = env.texture;
+    // Keep reflections subordinate to the screen light.
+    scene.environmentIntensity = 0.32;
+    return () => {
+      env.dispose();
+      pmrem.dispose();
+      scene.environment = null;
+    };
+  }, [gl, scene]);
+
+  return <Environment preset="night" background={false} environmentIntensity={0.18} />;
+}
+
+/** Fog tuned to the active room so far walls fade like a real black box. */
+function RoomAtmosphere() {
+  const screenId = useTheatreStore((s) => s.screenId);
+  const preset = getPreset(screenId);
+  const far = preset.auditorium.width * 1.3 + preset.rows.length * 1.4;
+  return (
+    <fog
+      attach="fog"
+      args={["#05070c", far * 0.75, far]}
+    />
+  );
+}
 
 export default function SceneCanvas() {
   return (
     <Canvas
       shadows
       dpr={[1, 2]}
-      gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping }}
+      gl={{
+        antialias: true,
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 1.05,
+      }}
       camera={{ position: [0, 16, 30], fov: 45, near: 0.1, far: 200 }}
     >
-      <color attach="background" args={["#05070d"]} />
-      <fog attach="fog" args={["#05070d", 35, 80]} />
+      <color attach="background" args={["#05070c"]} />
+      <RoomAtmosphere />
+      <StudioEnvironment />
 
       <CinemaEnvironment />
       <Screen3D />

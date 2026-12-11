@@ -20,6 +20,54 @@ first person, and let a geometry-aware recommender find the best spot for how
 | 1 | Parametric auditorium, 2D seat map ⇄ 3D scene, camera rig, live trailer, geometry seat score |
 | 2 | Contoured instanced chairs, booked-seat silhouettes, multi-seat selection, lock → book → ticket flow |
 | **3** | **Three auditorium presets, Compare Screens drawer, preference-based seat recommender** |
+| **4** | **Sculpted chairs, anatomically proportioned audience, cinematic lighting** |
+
+### Milestone 4 in detail — visual realism
+
+The bright seat-map colours are now **2D-only**. In the 3D hall every surface is
+a real material and every chair is a sculpted, instanced mesh:
+
+| Tier | Upholstery | Detail |
+| ---- | ---------- | ------ |
+| Normal | crimson woven fabric `#6b1420`, roughness 0.86 | waterfall pan, side bolsters, lumbar curve |
+| Executive | deeper burgundy weave `#521019`, roughness 0.88 | deeper pan, taller back |
+| Premium | charcoal stitched leather `#23262e`, roughness 0.45 | sheen via IBL, sculpted headrest cheeks |
+| Recliner | espresso/obsidian leather `#1c1917`, roughness 0.38 | calf-rest, centre console, amber under-glow |
+
+Every hard edge is bevelled or lofted (`src/utils/proceduralGeometry.ts`):
+`loftGeometry` sweeps a rounded-rectangle cross-section along the cushion or
+backrest curve, `slab` extrudes a rounded profile with bevelled caps, and `limb`
+tapers between two points for stanchions, necks and limbs. Both chairs and
+people are merged into **one geometry per part** and drawn with a single
+`InstancedMesh` — a 378-seat house is ~25 draw calls.
+
+**Selection is light, not paint.** Selected seats get an illuminated seat-frame
+outline, a soft cyan rim wash behind the headrest and a floating `G-10`-style
+tag above the chair. The upholstery colour never changes.
+
+**The audience is anatomical.** Heads are a 0.19 × 0.23 m squashed cranium with
+a tapered jaw, ears and nose, topped by a hair dome; necks are 0.11 m; shoulders
+span 0.44 m; upper arms angle down and forearms rest on the armrests; thighs,
+knees and shins are seated. Eight merged parts per person, one `InstancedMesh`
+each, with per-instance skin, hair and attire colours from muted palettes
+(charcoal, navy, olive, burgundy, denim, grey) plus ±4 cm stature and ±4° head
+yaw. The seated eye line lands on **1.13 m** and the crown on **1.25 m**, which
+is exactly what the obstruction maths in `seatScoring.ts` assumes.
+
+Two physical constraints were measured, not guessed:
+- chairs must fit their row pitch (widest standard chair 0.55 m against a
+  0.55 m pitch, recliner 0.77 m against 0.80 m — bolsters and armrests are
+  tucked *inside* the seat width so neighbours never interpenetrate), and
+- **no chair may rise above the sightline of the seat behind it.** The reclining
+  backrest pivots at the seat pan so a deep recline travels backwards instead of
+  upwards; in Screen 3 (0.24 m rake) every headrest stays ~0.17 m below the eye.
+
+Lighting is now a four-source rig rather than flat ambient: the screen
+(`RectAreaLight` + wide bounce), warm aisle step lights, recessed wall sconces,
+and sparse cool ceiling downlights, with a procedural `RoomEnvironment` IBL so
+leather and metal have something to reflect. Fixtures are emissive discs
+wherever a real light would not pay for itself — the hall runs on ~17 point
+lights instead of 40.
 
 ### Milestone 3 in detail
 
@@ -280,6 +328,7 @@ src/
   utils/
     seatScoring.ts           geometry scores + recommendation presets
     compareScreens.ts        cross-auditorium position mapping
+    proceduralGeometry.ts    loft / bevel-slab / limb builders + geometry merge
   hooks/useSeatSync.ts       per-screen polling + BroadcastChannel
   lib/seatApi.ts             typed client for /api/seats
   components/
@@ -287,9 +336,9 @@ src/
     SeatMap2D.tsx            2D seat map, aspect-aware screen, switcher
     ScreenSwitcher.tsx       auditorium tabs (top bar + 2D panel)
     SceneCanvas.tsx          R3F <Canvas> (client-only)
-    CinemaEnvironment.tsx    preset-driven shell, rake, aisles, lights
+    CinemaEnvironment.tsx    shell, carpet tiers, sconces, downlights, screen bounce
     Screen3D.tsx             trailer + glow, resizes with the preset
-    Seats3D.tsx              instanced chairs, silhouettes, picking
+    Seats3D.tsx              sculpted chairs, seated audience, selection overlays
     CameraRig.tsx            preset-aware modes + clean reset on switch
     HUD.tsx                  switcher, quality card, recommender, compare
     BookingModal.tsx         lock → confirm → ticket
