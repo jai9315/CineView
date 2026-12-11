@@ -32,6 +32,11 @@ export interface Screening {
   bestSeatId: string | null;
 }
 
+/** Re-derive the layout object's seat list after a status change. */
+function withSeats(layout: GridLayout, seats: Seat[]): GridLayout {
+  return { ...layout, seats };
+}
+
 /** Build + score a screening from the exact grid for that showtime. */
 export function buildScreening(showtimeId: string): Screening | null {
   const showtime = getShowtime(showtimeId);
@@ -39,21 +44,22 @@ export function buildScreening(showtimeId: string): Screening | null {
   const grid = getGrid(showtime.screenId);
   if (!grid) return null;
 
-  const layout = buildGridLayout(grid, showtime.id, showtime.occupancy);
-  const preset = presetFromLayout(layout);
-  const scored = scoreAllSeats(layout.seats, preset);
+  const rawLayout = buildGridLayout(grid, showtime.id, showtime.occupancy);
+  const preset = presetFromLayout(rawLayout);
+  const scored = scoreAllSeats(rawLayout.seats, preset);
   const best = findBestAvailable(scored);
   const bestSeatId = best?.id ?? null;
   const seats = scored.map((s) =>
     s.id === bestSeatId ? { ...s, best: true } : s
   );
+  // The layout must carry the *scored* seats, not the raw ones it was built
+  // with: `layout.seats` is what every status update maps over, so leaving the
+  // unscored array in place silently zeroed every Seat Quality Score on the
+  // first poll.
+  const layout = withSeats(rawLayout, seats);
   return { showtime, grid, layout, preset, seats, bestSeatId };
 }
 
-/** Re-derive the layout object's seat list after a status change. */
-function withSeats(layout: GridLayout, seats: Seat[]): GridLayout {
-  return { ...layout, seats };
-}
 
 type BookingPhase = "idle" | "locking" | "modal" | "confirmed";
 
@@ -133,13 +139,47 @@ export const useBookingStore = create<BookingState>((set, get) => ({
     });
   },
 
+  /**
+   * Apply an inventory snapshot from `/api/seats`.
+   *
+   * Polling fires every 2.5 s and almost always returns the statuses we already
+   * hold, so this is deliberately conservative:
+   *
+   *   • if nothing changed, it returns `{}` — no `set()` at all;
+   *   • if something did change, only the seats whose status actually differs
+   *     get new objects, so untouched seats keep their identity.
+   *
+   * That matters because the 3D scene keys camera framing off `screening.layout`
+   * and instanced mesh transforms off the seat objects. Rebuilding them on a
+   * poll would remount the rig into its establishing shot — the "camera jumps
+   * every two seconds" glitch.
+   */
   setSeatsStatus: (statuses) =>
     set((s) => {
-      if (!s.screening) return {};
-      const { layout } = s.screening;
-      const seats = layout.seats.map((seat) =>
-        statuses[seat.id] ? { ...seat, status: statuses[seat.id] } : seat
-      );
+      const screening = s.screening;
+      if (!screening) return {};
+
+      // Compare against what we hold *before* allocating anything.
+      const current = new Map(screening.seats.map((seat) => [seat.id, seat.status]));
+      let changed = false;
+      for (const id in statuses) {
+        const next = statuses[id];
+        if (next && current.get(id) !== next) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return {};
+
+      let seatsChanged = false;
+      const seats = screening.seats.map((seat) => {
+        const next = statuses[seat.id];
+        if (!next || next === seat.status) return seat;
+        seatsChanged = true;
+        return { ...seat, status: next };
+      });
+      if (!seatsChanged) return {};
+
       // Drop any selected seat that has been taken by someone else.
       const selectedSeatIds = s.selectedSeatIds.filter((id) => {
         const st = statuses[id];
@@ -148,15 +188,32 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       const focusedSeatId = selectedSeatIds.includes(s.focusedSeatId ?? "")
         ? s.focusedSeatId
         : selectedSeatIds[selectedSeatIds.length - 1] ?? null;
-      const best = findBestAvailable(seats);
-      const flagged = seats.map((x) =>
-        x.id === best?.id ? { ...x, best: true } : { ...x, best: false }
-      );
+
+      // Only re-elect the "best available" seat when the previous winner was
+      // taken, so a poll cannot churn the flag across the whole house.
+      const previousBest = screening.seats.find((x) => x.best);
+      const previousBestStillFree =
+        previousBest != null &&
+        seats.some((x) => x.id === previousBest.id && x.status === "available");
+      const best = previousBestStillFree ? previousBest : findBestAvailable(seats);
+      const bestId = best?.id ?? null;
+
+      // Patch only the seats whose flag actually needs to change, so every
+      // other seat keeps its object identity.
+      const flagged =
+        bestId === (previousBest?.id ?? null)
+          ? seats
+          : seats.map((x) => {
+              const shouldBeBest = x.id === bestId;
+              if (!!x.best === shouldBeBest) return x;
+              return { ...x, best: shouldBeBest };
+            });
+
       return {
         screening: {
-          ...s.screening,
+          ...screening,
           seats: flagged,
-          layout: withSeats(layout, flagged),
+          layout: withSeats(screening.layout, flagged),
           bestSeatId: best?.id ?? null,
         },
         selectedSeatIds,

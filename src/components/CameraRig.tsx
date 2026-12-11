@@ -99,16 +99,26 @@ export default function CameraRig() {
   const lookAt = useRef(new THREE.Vector3(0, 3, 0));
 
   const mode = useBookingStore((s) => s.cameraMode);
+  // Primitive id only: comparing seat *objects* would fire on every poll, since
+  // an inventory update re-creates the seat carrying the focused id.
   const focusedSeatId = useBookingStore((s) => s.focusedSeatId);
   const showtimeId = useBookingStore((s) => s.showtimeId);
+  const screenId = useBookingStore((s) => s.screening?.showtime.screenId ?? null);
   const layout = useBookingStore((s) => s.screening?.layout ?? null);
 
   const frame = useRef<Framing | null>(layout ? frameFor(layout) : null);
 
-  // Rebuild framing whenever the screening changes (different hall or house).
+  /**
+   * Reframe only when the *hall* changes — a different showtime or screen —
+   * never when the seat inventory refreshes. Keyed on those primitives, not on
+   * the `layout` object, because a poll replaces that object's identity while
+   * the room itself is unchanged.
+   */
   useEffect(() => {
-    if (!layout) return;
-    frame.current = frameFor(layout);
+    const current = useBookingStore.getState().screening?.layout ?? null;
+    if (!current) return;
+    const hall = current;
+    frame.current = frameFor(hall);
     // Clean reset: snap straight into the new hall's establishing shot rather
     // than gliding through the walls of the previous one.
     aerial.current = { ...AERIAL };
@@ -128,13 +138,28 @@ export default function CameraRig() {
       camera.updateProjectionMatrix();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showtimeId, layout]);
+  }, [showtimeId, screenId]);
 
-  // Reset look-around offsets whenever the mode or target seat changes.
+  /**
+   * Reset look-around offsets only when the *mode* changes or the user focuses
+   * a *different* seat. Compared against the previous primitive id, so a poll
+   * (or any re-render) can never re-centre the view mid-glance.
+   */
+  const lastFocus = useRef<string | null>(focusedSeatId);
   useEffect(() => {
+    if (lastFocus.current === focusedSeatId) return;
+    lastFocus.current = focusedSeatId;
     fp.current.yaw = 0;
     fp.current.pitch = 0;
-  }, [mode, focusedSeatId]);
+  }, [focusedSeatId]);
+
+  const lastMode = useRef(mode);
+  useEffect(() => {
+    if (lastMode.current === mode) return;
+    lastMode.current = mode;
+    fp.current.yaw = 0;
+    fp.current.pitch = 0;
+  }, [mode]);
 
   // Pointer drag → orbit (aerial/side) or look-around (first person).
   useEffect(() => {

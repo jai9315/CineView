@@ -33,7 +33,19 @@ export function useSeatSync() {
       };
     }
 
-    const poll = () => fetchSeats(showtimeId).then(apply);
+    // A slow response must never land after the user has switched showtime,
+    // and an unchanged snapshot is dropped by the store itself (it returns no
+    // state), so polling cannot cause re-renders or camera resets.
+    let inFlight = false;
+    const poll = () => {
+      if (inFlight) return;
+      inFlight = true;
+      fetchSeats(showtimeId)
+        .then(apply)
+        .finally(() => {
+          inFlight = false;
+        });
+    };
     poll();
     const iv = setInterval(poll, 2500);
 
