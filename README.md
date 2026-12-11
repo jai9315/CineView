@@ -1,73 +1,301 @@
-# CineView 3D — Milestone 1 Prototype
+# CineView 3D
 
-Turn a 2D cinema seating map into a real-time 3D auditorium: sit in any seat,
-look around, watch a trailer on the screen, and compare seat quality before
-booking.
+**Pick a seat by actually sitting in it.**
 
-> Scope: Milestone 1. No auth, payments, multi-city, or database yet. A single
-> hardcoded theatre ("Screen 1 — IMAX / Dolby") is driven entirely by
-> `src/config/theatreConfig.ts`.
+CineView 3D turns a flat cinema seating chart into a live, parametric 3D
+auditorium. Switch between three very different rooms, drop into any seat in
+first person, and let a geometry-aware recommender find the best spot for how
+*you* like to watch a film — then book it.
 
-## Stack
-- Next.js (App Router) + TypeScript + Tailwind CSS
-- Three.js + React Three Fiber (`@react-three/fiber`, `@react-three/drei`)
-- Zustand for shared 2D ⇄ 3D state
+> Prototype scope: no auth, payments, multi-city or database. Seat inventory is
+> an in-memory server store with 2-second polling + `BroadcastChannel` sync
+> across tabs. Everything geometric is generated at runtime from one config.
+
+---
+
+## Highlights
+
+| Milestone | Feature |
+| --------- | ------- |
+| 1 | Parametric auditorium, 2D seat map ⇄ 3D scene, camera rig, live trailer, geometry seat score |
+| 2 | Contoured instanced chairs, booked-seat silhouettes, multi-seat selection, lock → book → ticket flow |
+| **3** | **Three auditorium presets, Compare Screens drawer, preference-based seat recommender** |
+
+### Milestone 3 in detail
+
+**1 · Multi-auditorium.** Three fully parametric presets live in
+`src/config/theatreConfig.ts`:
+
+| Preset | Screen | Rake | Rows | Seats | Character |
+| ------ | ------ | ---- | ---- | ----- | --------- |
+| `screen1` | **IMAX Laser** — 22 m × 11.5 m | 0.42 m stadium | 14 | 378 | Wall-to-wall, steep stadium seating |
+| `screen2` | **Dolby Atmos** — 18 m × 9 m | 0.34 m balanced | 12 | 272 | The reference room |
+| `screen3` | **Classic Luxe** — 13 m × 6.5 m | 0.24 m gentle | 9 | 142 | Intimate, wide 0.8 m-pitch recliners |
+
+Switching screens (top bar, 2D panel, or the Compare drawer) rebuilds the seat
+geometry, re-runs **every** Seat Quality Score, resets the camera into a clean
+aerial establishing shot, and re-syncs the inventory for that room. The 2D map's
+screen artwork even rescales its aspect ratio from the preset.
+
+**2 · Compare Screens.** A toggle opens a side-by-side drawer that maps *your*
+current seat position (row fraction + lateral fraction of the hall) into each
+auditorium and reports FOV, neck tilt, screen distance, off-axis angle,
+sightline and **price** for the equivalent seat — so you can feel exactly what
+the extra ₹ for Screen 1 buys you.
+
+**3 · Preference-based recommender.** Choose a preset, hit **Recommend**, and the
+winning seat(s) are selected while the camera flies into first person:
+
+- **Best Overall (THX sweet spot)** — highest composite geometry score.
+- **Best Adjacent Pair (2 Together)** — scans every contiguous seat pair *within
+  a single block* (an aisle gap disqualifies the pair) and maximises the
+  combined score.
+- **Max Screen Immersion** — widest useful FOV, hard-rejecting blocked
+  sightlines and neck tilts beyond 26°.
+- **Easy Aisle Access** — highest-scoring seat whose neighbour gap is wider than
+  the seat pitch (or at the row end / walkway).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    subgraph Config["Parametric configuration"]
+        P["theatreConfig.ts<br/>SCREEN_PRESETS ×3<br/>room · screen · rows · rake · pricing"]
+        G["Seat generator<br/>computeRowX · splitEven · buildSeats(screenId)"]
+    end
+
+    subgraph Score["Geometry engine"]
+        S["seatScoring.ts<br/>FOV · neck tilt · off-axis · distance · sightline"]
+        R["recommendSeats()<br/>4 preference presets"]
+        C["compareScreens.ts<br/>relative-position mapping across halls"]
+    end
+
+    subgraph State["Shared state"]
+        Z["useTheatreStore (Zustand)<br/>screenId · preset · seats · selection<br/>cameraMode · recommendMode · comparison"]
+    end
+
+    subgraph View["React view layer"]
+        M["SeatMap2D.tsx<br/>2D seat grid + switcher"]
+        D["HUD.tsx<br/>switcher · quality card · recommender · compare drawer"]
+        R3["R3F Canvas<br/>CinemaEnvironment · Screen3D · Seats3D · CameraRig"]
+    end
+
+    subgraph API["Server"]
+        A["/api/seats?screen=…<br/>in-memory inventory, 3 min locks"]
+    end
+
+    P --> G --> S
+    S --> R
+    S --> C
+    G --> Z
+    R --> Z
+    C --> D
+    Z --> M
+    Z --> D
+    Z --> R3
+    A <-->|"poll 2 s + BroadcastChannel"| Z
+    D -->|"setScreen(id)"| Z
+```
+
+**Data flow, once per switch:** `setScreen(id)` → `getPreset(id)` →
+`buildSeats(id)` → `scoreAllSeats(seats, preset)` → `findBestAvailable` →
+store update → the 3D scene re-mounts geometry from the new preset while
+`CameraRig` snaps to the new hall's aerial framing.
+
+---
+
+## The parametric auditorium generator
+
+Nothing in the scene is hand-placed. One preset object produces the room shell,
+the tiered rake, the screen, the aisle lighting, the 2D grid and every score.
+
+```
+SCREEN_PRESETS[id] = {
+  auditorium: { width, ceilingHeight },
+  screen:     { width, height, bottomElevation, z },
+  rows:       [{ label, category, seats, pitch? }, …],
+  layout:     { startZ, rowSpacing, riserHeight, seatPitch,
+                centerAisleGap, sideAisleGap },
+  pricing:    { Normal, Executive, Premium, Recliner },
+  scoring?:   { referenceFov?, referenceDistance?, designRowFraction? },
+}
+```
+
+Per row `i` (0-based):
+
+```
+floorY(row i) = i · riserHeight
+z(row i)      = startZ + i · rowSpacing
+```
+
+Each row's seats are split into **four blocks** with a side aisle, a centre
+aisle, a side aisle between them. A remainder-symmetric split keeps the centre
+aisle exactly on `x = 0`:
+
+```
+blocks = splitEven(seatCount, 4)        // remainder → middle blocks first
+total  = seatCount · pitch + centerAisleGap + 2 · sideAisleGap
+x₀     = −total / 2 + pitch / 2
+```
+
+Walkways fall wherever the gap between two consecutive seats exceeds
+`1.25 · pitch` — that single rule feeds the step lights, the 2D aisle spacing
+and the "aisle access" recommender.
+
+Derived quantities used by the camera and the room shell:
+
+```
+eyeY(seat)   = floorY + 0.45 (cushion) + 1.15 (eye above cushion) = floorY + 1.60
+screenCentre = (0, bottomElevation + height/2, screen.z)
+roomZMax     = z(lastRow) + 3.0        roomZMin = screen.z − 1.5
+```
+
+---
+
+## SMPTE / THX geometric scoring formulas
+
+Every seat is scored on five measurable quantities.
+
+**Horizontal field of view** — the angle the screen's left and right edges
+subtend at the eye:
+
+```
+vL = (−W/2 − ex, cy − ey, sz − ez)      vR = (+W/2 − ex, cy − ey, sz − ez)
+FOV = acos( (vL · vR) / (|vL| · |vR|) )
+```
+
+**Neck tilt** — upward angle to the screen centre; **off-axis** — horizontal
+deviation from the screen's centre line:
+
+```
+neckTilt = atan2(cy − ey, |ez − sz|)
+offAxis  = atan2(|ex|, |ez − sz|)
+distance = |screenCentre − eye|
+```
+
+**Sightline obstruction** — the booked seat in the row ahead (same column, with
+a `0.9 · pitch` tolerance) blocks the view when the top of its head rises above
+the sightline to the bottom of the screen:
+
+```
+atan2(headTopY − ey, ez − z_front)  ≥  atan2(screenBottomY − ey, |ez − sz|)
+```
+
+### Sub-scores
+
+The key design decision is that a fixed THX angle cannot describe a
+premium-large-format hall: a 22 m IMAX screen subtends ≈ 93° in the middle of
+the rake, so a fixed 40° target would always elect the back wall. Instead each
+preset declares a **design row** (default `rowFraction = 0.68` — the classic
+≈ two-thirds-back sweet spot) and the reference FOV and distance are *measured*
+there. Overridable via `preset.scoring`.
+
+```
+reference.FOV      = 2 · atan( (W/2) / hypot(dz, cy − ey) )   at the design row
+reference.distance = |screenCentre − eye_design|
+
+fovScore(f)   = 100 · exp( −((f − refFOV) / σ)² )      σ = 13° if f > ref else 18°
+neckScore(t)  = 100                        for −20° ≤ t ≤ 15°
+                100 − 3(t − 15)            for t > 15°
+                100 − 2.5(−t − 20)         for t < −20°
+centerScore(o)= 100 − 3·o
+distScore(d)  = 100 − 6·|d − refDistance|
+obstructed    → 35
+```
+
+> The FOV curve is deliberately asymmetric: going wider than the design angle
+> becomes head-turning quickly (tight σ), going narrower slowly loses immersion —
+> which is why rear rows of an IMAX still score well.
+
+### Composite
+
+```
+score = 0.34·fovScore + 0.24·neckScore + 0.16·centerScore
+      + 0.13·distScore + 0.13·sightlineScore        → clamped 0…100
+```
+
+| Sub-score | Weight | Rationale |
+| --------- | ------ | --------- |
+| FOV | 34 % | Immersion is the primary job of seat geometry |
+| Neck tilt | 24 % | Fatigue accumulates over a 2 h runtime |
+| Centre alignment | 16 % | Off-axis seats distort and lose LFE imaging |
+| Distance | 13 % | THX reference seat ≈ 1.8 × screen height |
+| Sightline | 13 % (0 or 100 · 35 when blocked) | Hard penalty, but rare |
+
+---
 
 ## Run it locally
+
 ```bash
 npm install
-npm run dev
-# open http://localhost:3000
-```
-Other scripts: `npm run build`, `npm run start`, `npm run typecheck`.
-
-## Custom trailer
-Drop an MP4 named `trailer.mp4` into the `public/` folder:
-
-```
-public/trailer.mp4
+npm run dev          # http://localhost:3000
 ```
 
-It is mapped onto the screen mesh via `THREE.VideoTexture`. If the file is
-absent or blocked, the screen falls back to an animated canvas so the app
-always works offline. Use the HUD Play/Pause + Mute controls.
+| Script | What it does |
+| ------ | ------------ |
+| `npm run dev` | Next.js dev server |
+| `npm run build` | Production build |
+| `npm start` | Serve the production build |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | ESLint (configure on first run) |
 
-## What's implemented
-- **Parametric config** (`src/config/theatreConfig.ts`) — dimensions, screen,
-  rows A–L, seat categories (Normal / Executive / Premium / Recliner), aisle
-  gaps, rake, and seeded ~30% booked statuses. Drives BOTH 2D and 3D.
-- **2D seat map** (`src/components/SeatMap2D.tsx`) — dark cinema UI, curved
-  screen, color-coded seats, best-seat gold ring, click-to-inspect + "Experience
-  in 3D".
-- **3D auditorium** (`src/components/CinemaScene3D` group — `SceneCanvas`,
-  `CinemaEnvironment`, `Seats3D`) — procedural tiered floor, side walls, step
-  lighting, screen glow, `InstancedMesh` seats + booked human silhouettes (60
-  FPS), and raycast seat picking.
-- **Camera rig** (`src/components/CameraRig.tsx`) — smooth `lerp` between
-  Aerial, Side-profile, and First-Person (eye-level, drag to look around,
-  clamped angles), with gliding seat-to-seat transitions.
-- **Live trailer** (`src/components/Screen3D.tsx`) — `VideoTexture` + animated
-  canvas fallback + screen glow; HUD play/pause/mute.
-- **Geometry seat score** (`src/utils/seatScoring.ts`) — 0–100 from horizontal
-  FOV (SMPTE/THX 36–45°), vertical neck-tilt, center alignment, and
-  front-seat obstruction check, with a live HUD breakdown + "Recommend Best
-  Available Seat".
+### Custom trailer
+
+Drop an MP4 at `public/trailer.mp4`. It is mapped onto the screen mesh with
+`THREE.VideoTexture`; if it is missing or blocked the screen falls back to an
+animated canvas so the app always works offline. A public sample is attempted
+before the canvas fallback. HUD Play/Pause/Mute control it.
+
+## Deploy to Vercel
+
+The app is a stock Next.js 14 App Router project — no environment variables.
+
+```bash
+npm i -g vercel
+vercel              # preview deployment
+vercel --prod       # production
+```
+
+Or import the GitHub repo at <https://vercel.com/new>: the framework preset is
+detected automatically, `npm run build` is the build command and `.next` the
+output. Note the `/api/seats` route keeps inventory **in memory per serverless
+instance**, so on Vercel it behaves as a demo consistent within an instance and
+across tabs (via `BroadcastChannel` + polling). Swap `src/app/api/seats/route.ts`
+for Redis/Postgres if you need multi-instance persistence.
+
+---
 
 ## Project layout
+
 ```
 src/
-  app/                     layout.tsx, page.tsx, globals.css
-  config/theatreConfig.ts  parametric auditorium + seat layout generator
-  types/index.ts           Seat, SeatScore, CameraMode
-  store/useTheatreStore.ts Zustand shared state
-  utils/seatScoring.ts     geometry-based quality score
+  app/
+    page.tsx                 entry
+    api/seats/route.ts       per-screen in-memory inventory + locks
+  config/theatreConfig.ts    presets, generator, derived helpers, pricing
+  types/index.ts             Seat, SeatScore, ScreenPreset, Comparison…
+  store/useTheatreStore.ts   Zustand: screen switching, selection, booking
+  utils/
+    seatScoring.ts           geometry scores + recommendation presets
+    compareScreens.ts        cross-auditorium position mapping
+  hooks/useSeatSync.ts       per-screen polling + BroadcastChannel
+  lib/seatApi.ts             typed client for /api/seats
   components/
-    CineViewApp.tsx        composition (2D panel + 3D + HUD)
-    SeatMap2D.tsx          2D seat map
-    SceneCanvas.tsx        R3F <Canvas> (client-only)
-    CinemaEnvironment.tsx  floor/risers, walls, lighting, step lights
-    Screen3D.tsx           trailer + glow
-    Seats3D.tsx            instanced seats + silhouettes + picking
-    CameraRig.tsx          camera modes & transitions
-    HUD.tsx                overlay: modes, trailer, score card
+    CineViewApp.tsx          composition (2D panel + 3D + HUD)
+    SeatMap2D.tsx            2D seat map, aspect-aware screen, switcher
+    ScreenSwitcher.tsx       auditorium tabs (top bar + 2D panel)
+    SceneCanvas.tsx          R3F <Canvas> (client-only)
+    CinemaEnvironment.tsx    preset-driven shell, rake, aisles, lights
+    Screen3D.tsx             trailer + glow, resizes with the preset
+    Seats3D.tsx              instanced chairs, silhouettes, picking
+    CameraRig.tsx            preset-aware modes + clean reset on switch
+    HUD.tsx                  switcher, quality card, recommender, compare
+    BookingModal.tsx         lock → confirm → ticket
 ```
+
+## Tech
+
+Next.js 14 (App Router) · TypeScript · Tailwind CSS · Three.js ·
+React Three Fiber / drei · Zustand

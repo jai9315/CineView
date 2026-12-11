@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ThreeEvent } from "@react-three/fiber";
-import { SEAT_GEOMETRY, SEAT_COLORS } from "@/config/theatreConfig";
+import { SEAT_GEOMETRY, SEAT_COLORS, getPreset } from "@/config/theatreConfig";
 import { displayStatus, useTheatreStore } from "@/store/useTheatreStore";
 import type { Seat } from "@/types";
 
@@ -130,7 +130,15 @@ function buildPartDefs(recliner: boolean): PartDef[] {
   return parts;
 }
 
-function ChairSet({ seats, recliner }: { seats: Seat[]; recliner: boolean }) {
+function ChairSet({
+  seats,
+  recliner,
+  scale = 1,
+}: {
+  seats: Seat[];
+  recliner: boolean;
+  scale?: number;
+}) {
   const partDefs = useMemo(() => buildPartDefs(recliner), [recliner]);
   const refs = useRef<Record<string, THREE.InstancedMesh | null>>({});
 
@@ -144,8 +152,10 @@ function ChairSet({ seats, recliner }: { seats: Seat[]; recliner: boolean }) {
       partDefs.forEach((p) => {
         const mesh = refs.current[p.name];
         if (!mesh) return;
-        dummy.position.set(s.x + p.off.x, s.y + p.off.y, s.z + p.off.z);
+        dummy.position.set(s.x + p.off.x * scale, s.y + p.off.y, s.z + p.off.z * scale);
         dummy.rotation.set(p.rot?.x ?? 0, 0, 0);
+        // Widen/deepen only — chairs must not get taller with the pitch.
+        dummy.scale.set(scale, 1, scale);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       });
@@ -153,7 +163,7 @@ function ChairSet({ seats, recliner }: { seats: Seat[]; recliner: boolean }) {
     Object.values(refs.current).forEach((m) => {
       if (m) m.instanceMatrix.needsUpdate = true;
     });
-  }, [seats, partDefs]);
+  }, [seats, partDefs, scale]);
 
   // Tint each seat by status / selection.
   useLayoutEffect(() => {
@@ -316,6 +326,17 @@ function BestSeatGuide() {
 
 export default function Seats3D() {
   const seats = useTheatreStore((s) => s.seats);
+  const screenId = useTheatreStore((s) => s.screenId);
+  const preset = getPreset(screenId);
+  // Recliner footprint scales with the auditorium's recliner pitch so the
+  // "wider recliner section" of Screen 3 reads visually as roomier chairs.
+  const reclinerPitch =
+    preset.rows.find((r) => r.category === "Recliner")?.pitch ??
+    preset.layout.seatPitch;
+  const reclinerScale = Math.max(
+    1,
+    Math.min(1.35, reclinerPitch / preset.layout.seatPitch)
+  );
   const standard = useMemo(
     () => seats.filter((s) => s.category !== "Recliner"),
     [seats]
@@ -332,7 +353,7 @@ export default function Seats3D() {
   return (
     <group>
       <ChairSet seats={standard} recliner={false} />
-      <ChairSet seats={recliner} recliner={true} />
+      <ChairSet seats={recliner} recliner={true} scale={reclinerScale} />
       <BookedSilhouettes seats={booked} />
       <BestSeatGuide />
       <SelectionHighlights />

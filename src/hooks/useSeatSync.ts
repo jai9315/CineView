@@ -5,33 +5,35 @@ import { useTheatreStore } from "@/store/useTheatreStore";
 import { fetchSeats, broadcast } from "@/lib/seatApi";
 import type { SeatStatus } from "@/types";
 
-const CHANNEL = "cineview-seats";
-
 /**
- * Keeps seat inventory in sync across browser tabs:
- *  - polls /api/seats every 2s (handles lock expiry + other clients),
- *  - listens on BroadcastChannel for instant local-tab updates.
+ * Keeps the active auditorium's seat inventory in sync across browser tabs:
+ *  - polls /api/seats for the current screen every 2s,
+ *  - listens on a per-screen BroadcastChannel for instant local-tab updates,
+ *  - re-binds and refetches whenever the user switches auditoriums.
  */
 export function useSeatSync() {
   const setSeatsStatus = useTheatreStore((s) => s.setSeatsStatus);
+  const screenId = useTheatreStore((s) => s.screenId);
 
   useEffect(() => {
     let cancelled = false;
 
     const apply = (statuses: Record<string, SeatStatus> | null) => {
+      // Guard: a snapshot from the previous auditorium must not leak in.
       if (statuses && !cancelled) setSeatsStatus(statuses);
     };
 
-    // Listen for instant updates from other tabs in this browser.
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== "undefined") {
-      channel = new BroadcastChannel(CHANNEL);
-      channel.onmessage = (e: MessageEvent<Record<string, SeatStatus>>) =>
-        apply(e.data);
+      channel = new BroadcastChannel(`cineview-seats:${screenId}`);
+      channel.onmessage = (
+        e: MessageEvent<{ screenId: string; statuses: Record<string, SeatStatus> }>
+      ) => {
+        if (e.data?.screenId === screenId) apply(e.data.statuses);
+      };
     }
 
-    // Initial load + 2s polling.
-    const poll = () => fetchSeats().then(apply);
+    const poll = () => fetchSeats(screenId).then(apply);
     poll();
     const iv = setInterval(poll, 2000);
 
@@ -40,7 +42,7 @@ export function useSeatSync() {
       clearInterval(iv);
       channel?.close();
     };
-  }, [setSeatsStatus]);
+  }, [setSeatsStatus, screenId]);
 }
 
 // Re-export so a single import site can also push updates.

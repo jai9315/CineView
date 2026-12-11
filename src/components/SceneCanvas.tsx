@@ -6,7 +6,6 @@ import CinemaEnvironment from "./CinemaEnvironment";
 import Screen3D from "./Screen3D";
 import Seats3D from "./Seats3D";
 import CameraRig from "./CameraRig";
-import { AUDITORIUM } from "@/config/theatreConfig";
 
 export default function SceneCanvas() {
   return (

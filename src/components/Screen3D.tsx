@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { SCREEN, SCREEN_CENTER } from "@/config/theatreConfig";
+import { getPreset, screenCenter } from "@/config/theatreConfig";
 import { useTheatreStore } from "@/store/useTheatreStore";
 
 const PUBLIC_SAMPLE =
@@ -89,6 +89,10 @@ export default function Screen3D() {
   const [useVideo, setUseVideo] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
 
+  const screenId = useTheatreStore((s) => s.screenId);
+  const preset = getPreset(screenId);
+  const SCREEN = preset.screen;
+  const SCREEN_CENTER = screenCenter(preset);
   const playing = useTheatreStore((s) => s.trailerPlaying);
   const muted = useTheatreStore((s) => s.trailerMuted);
   const lightRef = useRef<THREE.PointLight>(null);
