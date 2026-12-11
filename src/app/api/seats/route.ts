@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
-import { buildSeats, DEFAULT_SCREEN_ID, SCREEN_ORDER } from "@/config/theatreConfig";
-import type { ScreenId, SeatStatus } from "@/types";
+import { getGrid, getShowtime } from "@/data/vijayawadaData";
+import { buildGridLayout } from "@/config/theatreGeometry";
+import type { SeatStatus } from "@/types";
 
 /**
- * Lightweight in-memory seat inventory, one map per auditorium.
+ * Lightweight in-memory seat inventory, one map per **showtime**.
  *
  * Statuses: "available" | "locked" | "booked".
- * Temporary locks auto-expire after LOCK_TTL so an abandoned checkout frees
- * the seats. State lives in the server process (fine for this prototype).
+ * Temporary locks auto-expire after LOCK_TTL so an abandoned checkout frees the
+ * seats. State lives in the server process — fine for this prototype, and the
+ * keying (showtimeId) is what keeps two shows in the same hall independent.
  */
 
 const LOCK_TTL = 3 * 60 * 1000; // 3 minutes
@@ -17,29 +19,26 @@ type Store = Map<string, Map<string, Entry>>;
 
 let store: Store | null = null;
 
-function isScreenId(v: unknown): v is ScreenId {
-  return typeof v === "string" && (SCREEN_ORDER as string[]).includes(v);
+/** Deterministic starting inventory for a showtime. */
+function seedFor(showtimeId: string): Map<string, Entry> {
+  const m = new Map<string, Entry>();
+  const showtime = getShowtime(showtimeId);
+  if (!showtime) return m;
+  const grid = getGrid(showtime.screenId);
+  if (!grid) return m;
+  const layout = buildGridLayout(grid, showtime.id, showtime.occupancy);
+  for (const s of layout.seats) m.set(s.id, { status: s.status });
+  return m;
 }
 
-function init(): Store {
-  if (store) return store;
-  store = new Map();
-  for (const id of SCREEN_ORDER) {
-    const m = new Map<string, Entry>();
-    for (const s of buildSeats(id)) m.set(s.id, { status: s.status });
-    store.set(id, m);
+function room(showtimeId: string): Map<string, Entry> {
+  if (!store) store = new Map();
+  let m = store.get(showtimeId);
+  if (!m) {
+    m = seedFor(showtimeId);
+    store.set(showtimeId, m);
   }
-  return store;
-}
-
-function getRoom(store: Store, screenId: ScreenId) {
-  const m = store.get(screenId);
-  if (m) return m;
-  // Lazily materialise a room that wasn't initialised.
-  const created = new Map<string, Entry>();
-  for (const s of buildSeats(screenId)) created.set(s.id, { status: s.status });
-  store.set(screenId, created);
-  return created;
+  return m;
 }
 
 function expireLocks(m: Map<string, Entry>) {
@@ -57,37 +56,40 @@ function snapshot(m: Map<string, Entry>): Record<string, SeatStatus> {
   return out;
 }
 
-function screenFromUrl(req: Request): ScreenId {
-  const url = new URL(req.url);
-  const raw = url.searchParams.get("screen");
-  return isScreenId(raw) ? raw : DEFAULT_SCREEN_ID;
-}
-
 export async function GET(req: Request) {
-  const store = init();
-  const screenId = screenFromUrl(req);
-  const m = getRoom(store, screenId);
+  const url = new URL(req.url);
+  const showtimeId = url.searchParams.get("showtime") ?? "";
+  if (!showtimeId || !getShowtime(showtimeId)) {
+    return NextResponse.json(
+      { error: "unknown showtime" },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const m = room(showtimeId);
   expireLocks(m);
   return NextResponse.json(
-    { screenId, seats: snapshot(m), serverTime: Date.now() },
+    { showtimeId, seats: snapshot(m), serverTime: Date.now() },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
 
 export async function POST(req: Request) {
-  const store = init();
-
-  let body: { action?: string; ids?: unknown; screen?: unknown };
+  let body: { action?: string; ids?: unknown; showtime?: unknown };
   try {
     body = await req.json();
   } catch {
     body = {};
   }
 
-  const screenId: ScreenId = isScreenId(body.screen)
-    ? body.screen
-    : DEFAULT_SCREEN_ID;
-  const m = getRoom(store, screenId);
+  const showtimeId = typeof body.showtime === "string" ? body.showtime : "";
+  if (!showtimeId || !getShowtime(showtimeId)) {
+    return NextResponse.json(
+      { error: "unknown showtime" },
+      { status: 400 }
+    );
+  }
+
+  const m = room(showtimeId);
   expireLocks(m);
 
   const action = body.action;
@@ -117,7 +119,7 @@ export async function POST(req: Request) {
   }
 
   return NextResponse.json(
-    { screenId, seats: snapshot(m) },
+    { showtimeId, seats: snapshot(m) },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

@@ -9,8 +9,7 @@ import CinemaEnvironment from "./CinemaEnvironment";
 import Screen3D from "./Screen3D";
 import Seats3D from "./Seats3D";
 import CameraRig from "./CameraRig";
-import { getPreset } from "@/config/theatreConfig";
-import { useTheatreStore } from "@/store/useTheatreStore";
+import { useBookingStore } from "@/store/useBookingStore";
 
 /**
  * Procedural IBL. Without an environment map, `MeshStandardMaterial` has no
@@ -44,15 +43,12 @@ function StudioEnvironment() {
 
 /** Fog tuned to the active room so far walls fade like a real black box. */
 function RoomAtmosphere() {
-  const screenId = useTheatreStore((s) => s.screenId);
-  const preset = getPreset(screenId);
-  const far = preset.auditorium.width * 1.3 + preset.rows.length * 1.4;
-  return (
-    <fog
-      attach="fog"
-      args={["#05070c", far * 0.75, far]}
-    />
-  );
+  const layout = useBookingStore((s) => s.screening?.layout ?? null);
+  // Fog tuned to the active room so far walls fade like a real black box.
+  const far = layout
+    ? Math.max(30, layout.width * 1.3 + layout.depth * 1.5)
+    : 60;
+  return <fog attach="fog" args={["#05070c", far * 0.7, far]} />;
 }
 
 export default function SceneCanvas() {

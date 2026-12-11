@@ -1,13 +1,22 @@
 import type { Seat, SeatScore, ScreenPreset } from "@/types";
-import {
-  EYE_ABOVE_FLOOR,
-  SEAT_GEOMETRY,
-  DEFAULT_SCREEN_ID,
-  getPreset,
-  rowFloorY,
-  screenBottom,
-  screenCenter,
-} from "@/config/theatreConfig";
+import { EYE_ABOVE_FLOOR, SEAT_GEOMETRY } from "@/config/theatreConfig";
+
+/** Row index of a preset's row table (cross-aisles are already excluded). */
+function rowFloorY(preset: ScreenPreset, rowIndex: number): number {
+  return rowIndex * preset.layout.riserHeight;
+}
+
+function screenCenter(preset: ScreenPreset) {
+  return {
+    x: 0,
+    y: preset.screen.bottomElevation + preset.screen.height / 2,
+    z: preset.screen.z,
+  };
+}
+
+function screenBottom(preset: ScreenPreset) {
+  return { x: 0, y: preset.screen.bottomElevation, z: preset.screen.z };
+}
 
 type Preset = ScreenPreset;
 
@@ -138,7 +147,10 @@ function findObstruction(seat: Seat, allSeats: Seat[], preset: Preset): boolean 
   let bestDx = Infinity;
   for (const s of allSeats) {
     if (s.row !== prevLabel) continue;
-    const dx = Math.abs(s.x - seat.x);
+    // Prefer the same column (a real seat directly in front); only fall back
+    // to the nearest seat when the matrix has a void above this column.
+    const dc = Math.abs(s.gridCol - seat.gridCol);
+    const dx = dc === 0 ? 0 : Math.abs(s.x - seat.x) + preset.layout.seatPitch;
     if (dx < tolerance && dx < bestDx) {
       bestDx = dx;
       front = s;
@@ -176,7 +188,7 @@ function findObstruction(seat: Seat, allSeats: Seat[], preset: Preset): boolean 
 export function scoreSeat(
   seat: Seat,
   allSeats: Seat[],
-  preset: Preset = getPreset(DEFAULT_SCREEN_ID)
+  preset: Preset
 ): SeatScore {
   const eye = eyePosition(seat);
   const center = screenCenter(preset);
@@ -234,10 +246,7 @@ export function scoreSeat(
 }
 
 /** Score every seat, stamping `score` onto the seat list. */
-export function scoreAllSeats(
-  seats: Seat[],
-  preset: Preset = getPreset(DEFAULT_SCREEN_ID)
-): Seat[] {
+export function scoreAllSeats(seats: Seat[], preset: Preset): Seat[] {
   return seats.map((s) => {
     const sc = scoreSeat(s, seats, preset);
     return { ...s, score: sc.score };
@@ -274,35 +283,32 @@ export function aisleX(preset: Preset, rowSeats: Seat[]): number[] {
   return out;
 }
 
-/** True if `seat` sits immediately next to an aisle or the room wall. */
-export function isAisleSeat(
-  seat: Seat,
-  rowSeats: Seat[],
-  preset: Preset
-): boolean {
-  const sorted = [...rowSeats].sort((a, b) => a.x - b.x);
-  const index = sorted.findIndex((s) => s.id === seat.id);
-  if (index < 0) return false;
-  if (index === 0 || index === sorted.length - 1) return true; // row end = wall aisle
-
-  const pitch =
-    preset.rows.find((r) => r.label === seat.row)?.pitch ??
-    preset.layout.seatPitch;
-  const leftGap = sorted[index].x - sorted[index - 1].x;
-  const rightGap = sorted[index + 1].x - sorted[index].x;
-  return leftGap > pitch * 1.25 || rightGap > pitch * 1.25;
+/**
+ * True if `seat` sits immediately next to an aisle or the room wall.
+ *
+ * Derived from the matrix: a seat is an aisle seat when the neighbouring
+ * *column* is void (walkway / asymmetric cutout) or when it ends the row.
+ */
+export function isAisleSeat(seat: Seat, rowSeats: Seat[]): boolean {
+  const cols = new Set(rowSeats.map((s) => s.gridCol));
+  const min = Math.min(...cols);
+  const max = Math.max(...cols);
+  if (seat.gridCol === min || seat.gridCol === max) return true;
+  return !cols.has(seat.gridCol - 1) || !cols.has(seat.gridCol + 1);
 }
 
-/** Both seats are in the same row, directly side-by-side, with no aisle split. */
-export function isContiguousPair(a: Seat, b: Seat, preset: Preset): boolean {
-  if (a.row !== b.row || a.id === b.id) return false;
-  if (Math.abs(a.z - b.z) > 1e-6) return false;
-  const pitch =
-    preset.rows.find((r) => r.label === a.row)?.pitch ??
-    preset.layout.seatPitch;
-  const gap = Math.abs(a.x - b.x);
-  // Adjacent within the same block ⇒ gap ≈ pitch. Aisles ⇒ much wider.
-  return gap > pitch * 0.5 && gap < pitch * 1.25;
+/**
+ * Both seats are in the same row and directly side-by-side with **no gap
+ * between them** in the 2D matrix. Using grid columns rather than world-space
+ * gaps means an explicit `null` column (a walkway or an asymmetric cutout)
+ * always breaks a pair — exactly as it does on the printed map.
+ */
+export function isContiguousPair(a: Seat, b: Seat): boolean {
+  return (
+    a.row === b.row &&
+    a.id !== b.id &&
+    Math.abs(a.gridCol - b.gridCol) === 1
+  );
 }
 
 /* ------------------------- recommendation -------------------------- */
@@ -357,7 +363,7 @@ export function recommendSeats(
       for (const o of row) {
         if (o.id <= s.id) continue; // avoid duplicate pairs
         if (o.status !== "available") continue;
-        if (!isContiguousPair(s, o, preset)) continue;
+        if (!isContiguousPair(s, o)) continue;
         const total = s.score + o.score;
         if (!best || total > best.total) best = { a: s, b: o, total };
       }
@@ -366,7 +372,10 @@ export function recommendSeats(
       return {
         primaryId: best.a.score >= best.b.score ? best.a.id : best.b.id,
         ids: [best.a.id, best.b.id],
-        reason: `Contiguous pair ${best.a.id} + ${best.b.id} · combined ${best.total}`,
+        reason: `Contiguous pair ${[best.a, best.b]
+          .sort((x, y) => x.gridCol - y.gridCol)
+          .map((x) => x.id)
+          .join(" + ")} · combined ${best.total}`,
       };
     }
     // Fall back to the single best seat when no contiguous pair exists.
@@ -401,7 +410,7 @@ export function recommendSeats(
     let best: Seat | null = null;
     for (const s of available) {
       const row = byRow.get(s.row) ?? [];
-      if (!isAisleSeat(s, row, preset)) continue;
+      if (!isAisleSeat(s, row)) continue;
       if (!best || s.score > best.score) best = s;
     }
     if (best) {
