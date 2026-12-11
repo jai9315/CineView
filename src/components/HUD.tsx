@@ -1,8 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import { useTheatreStore } from "@/store/useTheatreStore";
+import {
+  useTheatreStore,
+  selectionSummary,
+} from "@/store/useTheatreStore";
 import { scoreSeat } from "@/utils/seatScoring";
+import { CURRENCY } from "@/config/theatreConfig";
 import type { CameraMode } from "@/types";
 
 const MODES: { id: CameraMode; label: string }[] = [
@@ -22,18 +26,27 @@ export default function HUD() {
   const mode = useTheatreStore((s) => s.cameraMode);
   const setMode = useTheatreStore((s) => s.setCameraMode);
   const seats = useTheatreStore((s) => s.seats);
-  const selectedId = useTheatreStore((s) => s.selectedSeatId);
+  const selectedIds = useTheatreStore((s) => s.selectedSeatIds);
+  const focusedId = useTheatreStore((s) => s.focusedSeatId);
+  const setFocusedSeat = useTheatreStore((s) => s.setFocusedSeat);
   const recommendBest = useTheatreStore((s) => s.recommendBest);
+  const openBooking = useTheatreStore((s) => s.openBooking);
   const playing = useTheatreStore((s) => s.trailerPlaying);
   const muted = useTheatreStore((s) => s.trailerMuted);
   const togglePlay = useTheatreStore((s) => s.toggleTrailerPlay);
   const toggleMute = useTheatreStore((s) => s.toggleTrailerMute);
 
-  const selectedSeat = seats.find((s) => s.id === selectedId) ?? null;
+  const summary = selectionSummary(seats, selectedIds);
+  const focusedSeat = seats.find((s) => s.id === focusedId) ?? null;
   const breakdown = useMemo(
-    () => (selectedSeat ? scoreSeat(selectedSeat, seats) : null),
-    [selectedSeat, seats]
+    () => (focusedSeat ? scoreSeat(focusedSeat, seats) : null),
+    [focusedSeat, seats]
   );
+
+  const glideTo = (id: string) => {
+    setFocusedSeat(id);
+    setMode("firstPerson");
+  };
 
   return (
     <>
@@ -43,7 +56,7 @@ export default function HUD() {
           {MODES.map((m) => (
             <button
               key={m.id}
-              disabled={m.id === "firstPerson" && !selectedSeat}
+              disabled={m.id === "firstPerson" && selectedIds.length === 0}
               onClick={() => setMode(m.id)}
               className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                 mode === m.id
@@ -57,16 +70,56 @@ export default function HUD() {
         </div>
       </div>
 
-      {/* Live Seat Quality card */}
-      {selectedSeat && breakdown && (
+      {/* Selection / seat-switcher bar */}
+      {selectedIds.length > 0 && (
+        <div className="pointer-events-auto absolute left-1/2 top-[68px] -translate-x-1/2">
+          <div className="flex items-center gap-2 rounded-full border border-cinema-border bg-cinema-panel/85 px-2 py-1.5 backdrop-blur">
+            <span className="pl-1 text-[10px] uppercase tracking-wider text-cinema-muted">
+              {mode === "firstPerson" ? "Glide to" : "Select"}
+            </span>
+            {selectedIds.map((id) => {
+              const active = id === focusedId;
+              return (
+                <button
+                  key={id}
+                  onClick={() => glideTo(id)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${
+                    active
+                      ? "bg-cinema-accent text-cinema-bg"
+                      : "bg-cinema-panel2 text-slate-200 hover:text-white"
+                  }`}
+                >
+                  {id}
+                </button>
+              );
+            })}
+            <span className="px-1 text-xs font-semibold text-slate-200">
+              {CURRENCY}
+              {summary.subtotal}
+              <span className="ml-1 text-[10px] font-normal text-cinema-muted">
+                · avg {summary.avg}
+              </span>
+            </span>
+            <button
+              onClick={openBooking}
+              className="rounded-full border border-cinema-gold/50 bg-cinema-gold/10 px-3 py-1 text-xs font-semibold text-cinema-gold transition hover:bg-cinema-gold/20"
+            >
+              Book
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Live Seat Quality card (focused seat) */}
+      {focusedSeat && breakdown && (
         <div className="pointer-events-auto absolute right-4 top-4 w-64 rounded-xl border border-cinema-border bg-cinema-panel/85 p-4 backdrop-blur">
           <div className="flex items-center justify-between">
             <div>
               <div className="text-sm font-bold text-white">
-                Seat {selectedSeat.id}
+                Seat {focusedSeat.id}
               </div>
               <div className="text-[11px] text-cinema-muted">
-                {selectedSeat.category}
+                {focusedSeat.category}
               </div>
             </div>
             <div className="text-right">

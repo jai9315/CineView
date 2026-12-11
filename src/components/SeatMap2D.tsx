@@ -1,8 +1,13 @@
 "use client";
 
 import { useMemo } from "react";
-import { useTheatreStore, displayStatus } from "@/store/useTheatreStore";
-import { SEAT_COLORS, ROWS } from "@/config/theatreConfig";
+import {
+  useTheatreStore,
+  displayStatus,
+  selectionSummary,
+  MAX_SEATS,
+} from "@/store/useTheatreStore";
+import { SEAT_COLORS, ROWS, PRICING, CURRENCY } from "@/config/theatreConfig";
 import { scoreSeat } from "@/utils/seatScoring";
 import type { Seat } from "@/types";
 
@@ -15,7 +20,7 @@ function SeatButton({
   onHover,
 }: {
   seat: Seat;
-  status: "available" | "booked" | "selected";
+  status: ReturnType<typeof displayStatus>;
   isBest: boolean;
   isHovered: boolean;
   onSelect: (id: string) => void;
@@ -24,14 +29,16 @@ function SeatButton({
   const base =
     status === "booked"
       ? SEAT_COLORS.booked
+      : status === "locked"
+      ? "#f97316"
       : status === "selected"
-      ? SEAT_COLORS.selected
+      ? "#22d3ee"
       : SEAT_COLORS[seat.category];
 
-  const disabled = status === "booked";
+  const disabled = status === "booked" || status === "locked";
   const ring = isBest
     ? "ring-2 ring-cinema-gold shadow-gold"
-    : isHovered
+    : isHovered && !disabled
     ? "ring-2 ring-white/70"
     : "ring-1 ring-black/40";
 
@@ -53,11 +60,16 @@ function SeatButton({
 
 export default function SeatMap2D() {
   const seats = useTheatreStore((s) => s.seats);
-  const selectedId = useTheatreStore((s) => s.selectedSeatId);
+  const selectedIds = useTheatreStore((s) => s.selectedSeatIds);
+  const focusedId = useTheatreStore((s) => s.focusedSeatId);
   const hoveredId = useTheatreStore((s) => s.hoveredSeatId);
   const bestId = useTheatreStore((s) => s.bestSeatId);
-  const selectSeat = useTheatreStore((s) => s.selectSeat);
+  const toggleSeat = useTheatreStore((s) => s.toggleSeat);
   const setHovered = useTheatreStore((s) => s.setHovered);
+  const setFocusedSeat = useTheatreStore((s) => s.setFocusedSeat);
+  const setCameraMode = useTheatreStore((s) => s.setCameraMode);
+  const openBooking = useTheatreStore((s) => s.openBooking);
+  const clearSelection = useTheatreStore((s) => s.clearSelection);
 
   const grouped = useMemo(() => {
     const map = new Map<string, Seat[]>();
@@ -68,11 +80,14 @@ export default function SeatMap2D() {
     return ROWS.map((r) => ({ row: r.label, seats: map.get(r.label) ?? [] }));
   }, [seats]);
 
-  const selectedSeat = seats.find((s) => s.id === selectedId) ?? null;
-  const breakdown = useMemo(
-    () => (selectedSeat ? scoreSeat(selectedSeat, seats) : null),
-    [selectedSeat, seats]
-  );
+  const selectedSeats = seats.filter((s) => selectedIds.includes(s.id));
+  const summary = selectionSummary(seats, selectedIds);
+
+  const experience3D = () => {
+    if (selectedSeats.length === 0) return;
+    setFocusedSeat(selectedSeats[0].id);
+    setCameraMode("firstPerson");
+  };
 
   return (
     <div className="flex h-full w-full flex-col bg-cinema-panel text-slate-200">
@@ -85,7 +100,7 @@ export default function SeatMap2D() {
           Screen 1 — IMAX / Dolby Atmos
         </div>
         <div className="text-[11px] text-cinema-muted">
-          Tap a green seat to inspect it
+          Tap up to {MAX_SEATS} seats to compare
         </div>
       </div>
 
@@ -122,10 +137,10 @@ export default function SeatMap2D() {
                   <SeatButton
                     key={seat.id}
                     seat={seat}
-                    status={displayStatus(seat, selectedId)}
+                    status={displayStatus(seat, selectedIds)}
                     isBest={seat.id === bestId}
                     isHovered={seat.id === hoveredId}
-                    onSelect={(id) => selectSeat(id)}
+                    onSelect={toggleSeat}
                     onHover={setHovered}
                   />
                 ))}
@@ -154,68 +169,82 @@ export default function SeatMap2D() {
             </span>
           ))}
           <span className="flex items-center gap-1">
-            <span
-              className="h-3 w-3 rounded-[3px]"
-              style={{ backgroundColor: SEAT_COLORS.booked }}
-            />
+            <span className="h-3 w-3 rounded-[3px]" style={{ backgroundColor: SEAT_COLORS.booked }} />
             Booked
           </span>
           <span className="flex items-center gap-1">
-            <span
-              className="h-3 w-3 rounded-[3px] ring-2 ring-cinema-gold"
-              style={{ backgroundColor: SEAT_COLORS.selected }}
-            />
+            <span className="h-3 w-3 rounded-[3px]" style={{ backgroundColor: "#f97316" }} />
+            Locked
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="h-3 w-3 rounded-[3px] ring-2 ring-cinema-gold" style={{ backgroundColor: "#22d3ee" }} />
             Best
           </span>
         </div>
       </div>
 
-      {/* Selected seat detail */}
+      {/* Selection / booking panel */}
       <div className="border-t border-cinema-border p-4">
-        {selectedSeat && breakdown ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-lg font-bold text-white">
-                  Seat {selectedSeat.id}
-                </div>
-                <div className="text-[11px] text-cinema-muted">
-                  {selectedSeat.category} · Row {selectedSeat.row}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-3xl font-black leading-none text-cinema-accent">
-                  {breakdown.score}
-                </div>
-                <div className="text-[10px] uppercase tracking-wider text-cinema-muted">
-                  Quality
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <Stat label="Field of View" value={`${breakdown.fov}°`} />
-              <Stat label="Neck Tilt" value={`${breakdown.neckTilt}°`} />
-              <Stat label="Off-axis" value={`${breakdown.offAxis}°`} />
-              <Stat
-                label="Sightline"
-                value={breakdown.obstructed ? "Blocked" : "Clear"}
-                warn={breakdown.obstructed}
-              />
-            </div>
-
-            <button
-              onClick={() => selectSeat(selectedSeat.id, { fly: true })}
-              className="w-full rounded-lg bg-cinema-accent px-4 py-2.5 text-sm font-semibold text-cinema-bg shadow-glow transition hover:brightness-110"
-            >
-              ▶ Experience in 3D
+        <div className="mb-3 flex items-center justify-between text-[11px] text-cinema-muted">
+          <span>
+            Selected {selectedSeats.length}/{MAX_SEATS}
+          </span>
+          {selectedSeats.length > 0 && (
+            <button onClick={clearSelection} className="hover:text-white">
+              Clear
             </button>
+          )}
+        </div>
+
+        {selectedSeats.length > 0 ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-1.5">
+              {selectedSeats.map((s) => {
+                const b = scoreSeat(s, seats);
+                const isFocus = s.id === focusedId;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => setFocusedSeat(s.id)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                      isFocus
+                        ? "bg-cinema-accent text-cinema-bg"
+                        : "bg-cinema-panel2 text-slate-200"
+                    }`}
+                  >
+                    {s.id}{" "}
+                    <span className="opacity-70">{CURRENCY}{PRICING[s.category]}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <Stat label="Seats" value={`${summary.count}`} />
+              <Stat label="Avg Quality" value={`${summary.avg}`} />
+              <Stat label="Subtotal" value={`${CURRENCY}${summary.subtotal}`} />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={experience3D}
+                className="flex-1 rounded-lg bg-cinema-accent px-3 py-2.5 text-sm font-semibold text-cinema-bg shadow-glow transition hover:brightness-110"
+              >
+                ▶ Experience in 3D
+              </button>
+              <button
+                onClick={openBooking}
+                className="flex-1 rounded-lg border border-cinema-gold/50 bg-cinema-gold/10 px-3 py-2.5 text-sm font-semibold text-cinema-gold transition hover:bg-cinema-gold/20"
+              >
+                Book Seats
+              </button>
+            </div>
           </div>
         ) : (
           <div className="text-center text-[12px] text-cinema-muted">
-            Select an available seat to see its
+            Select available seats to see pricing,
             <br />
-            Seat Quality Score and 3D preview.
+            compare quality, and book.
           </div>
         )}
       </div>
@@ -223,27 +252,13 @@ export default function SeatMap2D() {
   );
 }
 
-function Stat({
-  label,
-  value,
-  warn,
-}: {
-  label: string;
-  value: string;
-  warn?: boolean;
-}) {
+function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md bg-cinema-panel2 px-2.5 py-1.5">
+    <div className="rounded-md bg-cinema-panel2 px-2 py-1.5">
       <div className="text-[9px] uppercase tracking-wider text-cinema-muted">
         {label}
       </div>
-      <div
-        className={`font-semibold ${
-          warn ? "text-red-400" : "text-slate-100"
-        }`}
-      >
-        {value}
-      </div>
+      <div className="font-semibold text-slate-100">{value}</div>
     </div>
   );
 }

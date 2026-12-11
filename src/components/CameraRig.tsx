@@ -29,13 +29,14 @@ export default function CameraRig() {
   const lookAt = useRef(new THREE.Vector3(0, 4, 0));
   const fov = useRef(45);
 
-  // Reset look-around offsets whenever the camera mode changes so they can't
-  // fight the transition back into first-person later.
+  // Reset look-around offsets whenever the camera mode or focused seat changes
+  // so stale offsets can't fight the transition between seats.
   const mode = useTheatreStore((s) => s.cameraMode);
+  const focusedSeatId = useTheatreStore((s) => s.focusedSeatId);
   useEffect(() => {
     fp.current.yaw = 0;
     fp.current.pitch = 0;
-  }, [mode]);
+  }, [mode, focusedSeatId]);
 
   // Pointer drag → orbit (aerial/side) or look-around (first person).
   useEffect(() => {
@@ -99,10 +100,13 @@ export default function CameraRig() {
   const targetLook = useRef(new THREE.Vector3(0, 3, -2));
 
   useFrame((_, delta) => {
-    const seats = useTheatreStore.getState().seats;
-    const m = useTheatreStore.getState().cameraMode;
-    const selId = useTheatreStore.getState().selectedSeatId;
-    const seat = seats.find((s) => s.id === selId) ?? null;
+    const state = useTheatreStore.getState();
+    const seats = state.seats;
+    const m = state.cameraMode;
+    const seat =
+      seats.find((s) => s.id === state.focusedSeatId) ??
+      seats.find((s) => state.selectedSeatIds.includes(s.id)) ??
+      null;
 
     let targetFov = 45;
 
