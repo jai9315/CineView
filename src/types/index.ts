@@ -1,7 +1,10 @@
 export type SeatCategory = "Normal" | "Executive" | "Premium" | "Recliner";
 
-/** Base status seeded at load. `selected` is an overlay applied at runtime. */
-export type SeatStatus = "available" | "booked" | "selected";
+/** Server-authoritative seat status synced across tabs. */
+export type SeatStatus = "available" | "locked" | "booked";
+
+/** Display status blends the server status with local selection overlays. */
+export type DisplayStatus = "available" | "locked" | "booked" | "selected";
 
 export type CameraMode = "aerial" | "side" | "firstPerson";
 
@@ -15,8 +18,8 @@ export interface Seat {
   x: number;
   y: number;
   z: number;
-  /** Base seeded status. */
-  status: "available" | "booked";
+  /** Server-authoritative status (synced via /api/seats). */
+  status: SeatStatus;
   /** Final geometry quality score 0–100. */
   score: number;
   /** True for the single best available seat. */
@@ -34,4 +37,16 @@ export interface SeatScore {
   offAxis: number;
   /** True if a booked head directly in front blocks the sightline. */
   obstructed: boolean;
+}
+
+export interface TicketData {
+  id: string;
+  movie: string;
+  theatre: string;
+  format: string;
+  showtime: string;
+  seats: string[];
+  subtotal: number;
+  currency: string;
+  issuedAt: number;
 }

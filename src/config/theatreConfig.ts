@@ -101,6 +101,26 @@ export const LAYOUT = {
 /** Approximate share of seats that are pre-booked (~30%). */
 export const BOOKED_RATIO = 0.3;
 
+/** Realistic ticket pricing (INR) per seat category. */
+export const PRICING: Record<SeatCategory, number> = {
+  Normal: 220,
+  Executive: 320,
+  Premium: 450,
+  Recliner: 650,
+};
+
+export const CURRENCY = "₹";
+
+/** Static metadata used on the digital ticket. */
+export const THEATRE = {
+  name: "CineView 3D — Screen 1",
+  format: "IMAX / Dolby Atmos",
+  city: "Hyderabad",
+  movie: "GALACTIC HORIZON",
+  rating: "UA/A",
+  showtime: "Today · 07:45 PM",
+};
+
 /** Colours used by both 2D and 3D, keyed by category / status. */
 export const SEAT_COLORS: Record<string, string> = {
   Normal: "#22c55e",

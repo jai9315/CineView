@@ -3,6 +3,8 @@
 import dynamic from "next/dynamic";
 import SeatMap2D from "./SeatMap2D";
 import HUD from "./HUD";
+import BookingModal from "./BookingModal";
+import { useSeatSync } from "@/hooks/useSeatSync";
 
 // The R3F canvas must be client-only (no SSR / window access).
 const SceneCanvas = dynamic(() => import("./SceneCanvas"), {
@@ -15,8 +17,10 @@ const SceneCanvas = dynamic(() => import("./SceneCanvas"), {
 });
 
 export default function CineViewApp() {
+  useSeatSync();
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-cinema-bg text-slate-200">
+    <div className="relative flex h-screen w-screen overflow-hidden bg-cinema-bg text-slate-200">
       {/* 2D seat map panel */}
       <aside className="hidden w-[360px] shrink-0 border-r border-cinema-border lg:block">
         <SeatMap2D />
@@ -32,6 +36,9 @@ export default function CineViewApp() {
           CineView&nbsp;3D
         </div>
       </main>
+
+      {/* Booking flow overlay (modal + ticket) */}
+      <BookingModal />
     </div>
   );
 }
