@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { useTheatreStore } from "@/store/useTheatreStore";
-import { CURRENCY, PRICING as PRICE } from "@/config/theatreConfig";
+import { CURRENCY } from "@/config/theatreConfig";
 
 /** Decorative, deterministic SVG "QR" built from the ticket id. */
 function QrSvg({ value, size = 140 }: { value: string; size?: number }) {
@@ -103,12 +103,13 @@ function ModalBody({
 }) {
   const seats = useTheatreStore((s) => s.seats);
   const selectedIds = useTheatreStore((s) => s.selectedSeatIds);
+  const preset = useTheatreStore((s) => s.preset);
   const summary = useMemo(() => {
     const sel = seats.filter((s) => selectedIds.includes(s.id));
-    const subtotal = sel.reduce((a, s) => a + PRICE[s.category], 0);
+    const subtotal = sel.reduce((a, s) => a + preset.pricing[s.category], 0);
     return { seats: sel, subtotal };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seats, selectedIds]);
+  }, [seats, selectedIds, preset]);
 
   return (
     <>

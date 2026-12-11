@@ -7,8 +7,12 @@ import {
   selectionSummary,
   MAX_SEATS,
 } from "@/store/useTheatreStore";
-import { SEAT_COLORS, ROWS, PRICING, CURRENCY } from "@/config/theatreConfig";
-import { scoreSeat } from "@/utils/seatScoring";
+import {
+  SEAT_COLORS,
+  CURRENCY,
+  presetSeatCount,
+} from "@/config/theatreConfig";
+import { ScreenSwitcher } from "./ScreenSwitcher";
 import type { Seat } from "@/types";
 
 function SeatButton({
@@ -50,7 +54,7 @@ function SeatButton({
       onClick={() => onSelect(seat.id)}
       onMouseEnter={() => onHover(seat.id)}
       onMouseLeave={() => onHover(null)}
-      className={`h-[18px] w-[18px] rounded-[4px] transition-transform duration-150 ${ring} ${
+      className={`h-[15px] w-[15px] rounded-[3px] transition-transform duration-150 ${ring} ${
         disabled ? "cursor-not-allowed opacity-70" : "hover:scale-110"
       }`}
       style={{ backgroundColor: base }}
@@ -60,6 +64,7 @@ function SeatButton({
 
 export default function SeatMap2D() {
   const seats = useTheatreStore((s) => s.seats);
+  const preset = useTheatreStore((s) => s.preset);
   const selectedIds = useTheatreStore((s) => s.selectedSeatIds);
   const focusedId = useTheatreStore((s) => s.focusedSeatId);
   const hoveredId = useTheatreStore((s) => s.hoveredSeatId);
@@ -77,11 +82,18 @@ export default function SeatMap2D() {
       if (!map.has(s.row)) map.set(s.row, []);
       map.get(s.row)!.push(s);
     }
-    return ROWS.map((r) => ({ row: r.label, seats: map.get(r.label) ?? [] }));
-  }, [seats]);
+    return preset.rows.map((r) => ({
+      row: r.label,
+      category: r.category,
+      pitch: r.pitch ?? preset.layout.seatPitch,
+      seats: (map.get(r.label) ?? []).sort((a, b) => a.x - b.x),
+    }));
+  }, [seats, preset]);
 
   const selectedSeats = seats.filter((s) => selectedIds.includes(s.id));
-  const summary = selectionSummary(seats, selectedIds);
+  const summary = selectionSummary(seats, selectedIds, preset);
+  const totalSeats = presetSeatCount(preset);
+  const aspect = preset.screen.width / preset.screen.height;
 
   const experience3D = () => {
     if (selectedSeats.length === 0) return;
@@ -91,61 +103,75 @@ export default function SeatMap2D() {
 
   return (
     <div className="flex h-full w-full flex-col bg-cinema-panel text-slate-200">
-      {/* Header */}
+      {/* Header + auditorium switcher */}
       <div className="border-b border-cinema-border px-4 py-3">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.25em] text-cinema-accent">
-          CineView 3D
+        <div className="flex items-baseline justify-between">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.25em] text-cinema-accent">
+            CineView 3D
+          </div>
+          <div className="text-[10px] text-cinema-muted">
+            {totalSeats} seats
+          </div>
         </div>
-        <div className="text-sm font-semibold text-white">
-          Screen 1 — IMAX / Dolby Atmos
+        <div className="mt-0.5 text-sm font-semibold text-white">
+          {preset.name} — {preset.label}
         </div>
         <div className="text-[11px] text-cinema-muted">
           Tap up to {MAX_SEATS} seats to compare
         </div>
+        <div className="mt-3">
+          <ScreenSwitcher />
+        </div>
       </div>
 
-      {/* Screen curve */}
+      {/* Screen */}
       <div className="px-4 pt-4">
-        <svg viewBox="0 0 300 46" className="w-full" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#bfe9ff" />
-              <stop offset="100%" stopColor="#1e3a5f" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M10 40 Q150 0 290 40 L290 44 Q150 6 10 44 Z"
-            fill="url(#scr)"
-            opacity="0.9"
-          />
-        </svg>
-        <div className="-mt-1 text-center text-[10px] tracking-[0.3em] text-cinema-accent/80">
+        <div
+          className="relative mx-auto w-full overflow-hidden rounded-b-[40%] border-t-2 border-cinema-accent/70 bg-gradient-to-b from-[#bfe9ff] to-[#1e3a5f] shadow-glow"
+          style={{
+            aspectRatio: `${aspect}`,
+            maxHeight: 70,
+            maxWidth: 300,
+          }}
+        >
+          <div className="absolute inset-x-0 bottom-1 text-center text-[9px] tracking-[0.3em] text-slate-900/70">
+            {preset.screen.width}×{preset.screen.height}M · {preset.badge}
+          </div>
+        </div>
+        <div className="mt-1 text-center text-[10px] tracking-[0.3em] text-cinema-accent/80">
           SCREEN
         </div>
       </div>
 
       {/* Seat grid */}
-      <div className="flex-1 overflow-y-auto px-4 py-4">
-        <div className="mx-auto flex max-w-[340px] flex-col gap-1.5">
-          {grouped.map(({ row, seats: rowSeats }) => (
-            <div key={row} className="flex items-center justify-center gap-1.5">
-              <span className="w-4 text-right text-[10px] font-semibold text-cinema-muted">
+      <div className="flex-1 overflow-y-auto px-3 py-4">
+        <div className="mx-auto flex w-full max-w-[340px] flex-col gap-1.5">
+          {grouped.map(({ row, pitch, seats: rowSeats }) => (
+            <div key={row} className="flex items-center justify-center gap-1">
+              <span className="w-4 shrink-0 text-right text-[10px] font-semibold text-cinema-muted">
                 {row}
               </span>
-              <div className="flex items-center gap-[3px]">
-                {rowSeats.map((seat) => (
-                  <SeatButton
-                    key={seat.id}
-                    seat={seat}
-                    status={displayStatus(seat, selectedIds)}
-                    isBest={seat.id === bestId}
-                    isHovered={seat.id === hoveredId}
-                    onSelect={toggleSeat}
-                    onHover={setHovered}
-                  />
-                ))}
+              <div className="flex flex-1 items-center justify-center gap-[2px]">
+                {rowSeats.map((seat, i) => {
+                  const prev = rowSeats[i - 1];
+                  const isAisle =
+                    prev && Math.abs(seat.x - prev.x) > pitch * 1.25;
+                  return (
+                    <span key={seat.id} className="flex items-center">
+                      {isAisle && <span className="w-1.5" aria-hidden />}
+                      <SeatButton
+                        seat={seat}
+                        status={displayStatus(seat, selectedIds)}
+                        isBest={seat.id === bestId}
+                        isHovered={seat.id === hoveredId}
+                        onSelect={toggleSeat}
+                        onHover={setHovered}
+                      />
+                    </span>
+                  );
+                })}
               </div>
-              <span className="w-4 text-[10px] font-semibold text-cinema-muted">
+              <span className="w-4 shrink-0 text-[10px] font-semibold text-cinema-muted">
                 {row}
               </span>
             </div>
@@ -169,15 +195,17 @@ export default function SeatMap2D() {
             </span>
           ))}
           <span className="flex items-center gap-1">
-            <span className="h-3 w-3 rounded-[3px]" style={{ backgroundColor: SEAT_COLORS.booked }} />
+            <span
+              className="h-3 w-3 rounded-[3px]"
+              style={{ backgroundColor: SEAT_COLORS.booked }}
+            />
             Booked
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-3 w-3 rounded-[3px]" style={{ backgroundColor: "#f97316" }} />
-            Locked
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="h-3 w-3 rounded-[3px] ring-2 ring-cinema-gold" style={{ backgroundColor: "#22d3ee" }} />
+            <span
+              className="h-3 w-3 rounded-[3px] ring-2 ring-cinema-gold"
+              style={{ backgroundColor: "#22d3ee" }}
+            />
             Best
           </span>
         </div>
@@ -200,7 +228,6 @@ export default function SeatMap2D() {
           <div className="space-y-3">
             <div className="flex flex-wrap gap-1.5">
               {selectedSeats.map((s) => {
-                const b = scoreSeat(s, seats);
                 const isFocus = s.id === focusedId;
                 return (
                   <button
@@ -213,7 +240,10 @@ export default function SeatMap2D() {
                     }`}
                   >
                     {s.id}{" "}
-                    <span className="opacity-70">{CURRENCY}{PRICING[s.category]}</span>
+                    <span className="opacity-70">
+                      {CURRENCY}
+                      {preset.pricing[s.category]}
+                    </span>
                   </button>
                 );
               })}

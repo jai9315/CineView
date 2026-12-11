@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { buildSeats } from "@/config/theatreConfig";
-import type { SeatStatus } from "@/types";
+import { buildSeats, DEFAULT_SCREEN_ID, SCREEN_ORDER } from "@/config/theatreConfig";
+import type { ScreenId, SeatStatus } from "@/types";
 
 /**
- * Lightweight in-memory seat inventory.
+ * Lightweight in-memory seat inventory, one map per auditorium.
  *
  * Statuses: "available" | "locked" | "booked".
  * Temporary locks auto-expire after LOCK_TTL so an abandoned checkout frees
@@ -13,15 +13,33 @@ import type { SeatStatus } from "@/types";
 const LOCK_TTL = 3 * 60 * 1000; // 3 minutes
 
 type Entry = { status: SeatStatus; lockedAt?: number };
+type Store = Map<string, Map<string, Entry>>;
 
-let store: Map<string, Entry> | null = null;
+let store: Store | null = null;
 
-function init(): Map<string, Entry> {
+function isScreenId(v: unknown): v is ScreenId {
+  return typeof v === "string" && (SCREEN_ORDER as string[]).includes(v);
+}
+
+function init(): Store {
   if (store) return store;
-  const seats = buildSeats();
   store = new Map();
-  for (const s of seats) store.set(s.id, { status: s.status });
+  for (const id of SCREEN_ORDER) {
+    const m = new Map<string, Entry>();
+    for (const s of buildSeats(id)) m.set(s.id, { status: s.status });
+    store.set(id, m);
+  }
   return store;
+}
+
+function getRoom(store: Store, screenId: ScreenId) {
+  const m = store.get(screenId);
+  if (m) return m;
+  // Lazily materialise a room that wasn't initialised.
+  const created = new Map<string, Entry>();
+  for (const s of buildSeats(screenId)) created.set(s.id, { status: s.status });
+  store.set(screenId, created);
+  return created;
 }
 
 function expireLocks(m: Map<string, Entry>) {
@@ -39,25 +57,38 @@ function snapshot(m: Map<string, Entry>): Record<string, SeatStatus> {
   return out;
 }
 
-export async function GET() {
-  const m = init();
+function screenFromUrl(req: Request): ScreenId {
+  const url = new URL(req.url);
+  const raw = url.searchParams.get("screen");
+  return isScreenId(raw) ? raw : DEFAULT_SCREEN_ID;
+}
+
+export async function GET(req: Request) {
+  const store = init();
+  const screenId = screenFromUrl(req);
+  const m = getRoom(store, screenId);
   expireLocks(m);
   return NextResponse.json(
-    { seats: snapshot(m), serverTime: Date.now() },
+    { screenId, seats: snapshot(m), serverTime: Date.now() },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
 
 export async function POST(req: Request) {
-  const m = init();
-  expireLocks(m);
+  const store = init();
 
-  let body: { action?: string; ids?: unknown };
+  let body: { action?: string; ids?: unknown; screen?: unknown };
   try {
     body = await req.json();
   } catch {
     body = {};
   }
+
+  const screenId: ScreenId = isScreenId(body.screen)
+    ? body.screen
+    : DEFAULT_SCREEN_ID;
+  const m = getRoom(store, screenId);
+  expireLocks(m);
 
   const action = body.action;
   const ids = Array.isArray(body.ids)
@@ -86,7 +117,7 @@ export async function POST(req: Request) {
   }
 
   return NextResponse.json(
-    { seats: snapshot(m) },
+    { screenId, seats: snapshot(m) },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
