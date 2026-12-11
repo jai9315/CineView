@@ -3,70 +3,58 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { useTheatreStore } from "@/store/useTheatreStore";
-import { getPreset, rowFloorY, rowZ, screenCenter } from "@/config/theatreConfig";
+import { useBookingStore } from "@/store/useBookingStore";
 import { eyePosition } from "@/utils/seatScoring";
-import type { ScreenId } from "@/types";
+import type { GridLayout } from "@/types";
 
 const DEG = 180 / Math.PI;
 const clamp = (v: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, v));
 
-/** Orbit presets expressed as angles; radii are derived to fit the room. */
 const AERIAL = { theta: 0, phi: 0.9 };
 const SIDE = { theta: Math.PI / 2, phi: 1.05 };
 
 interface Framing {
-  /** Where the camera looks in aerial / side mode. */
   look: THREE.Vector3;
-  /** Orbit radius that keeps the aerial camera inside the shell. */
   aerialRadius: number;
-  /** Orbit radius for the side cross-section. */
   sideRadius: number;
-  /** Points that must stay in frame (four corners of the seating block). */
   fitPoints: THREE.Vector3[];
 }
 
 /**
- * Derive room-relative framing. Radii are clamped so the camera never leaves
- * the shell (the previous fixed values only suited one hall), and the FOV is
- * fitted to the seating block at runtime instead of being hard-coded.
+ * Framing derived from the resolved grid. The house is centred on its
+ * *occupied* columns, so an asymmetric auditorium still gets a balanced
+ * establishing shot; the radii are clamped inside the shell.
  */
-function frameFor(screenId: ScreenId): Framing {
-  const preset = getPreset(screenId);
-  const rowCount = preset.rows.length;
-  const firstZ = rowZ(preset, 0);
-  const lastZ = rowZ(preset, rowCount - 1);
-  const lastY = rowFloorY(preset, rowCount - 1);
+function frameFor(layout: GridLayout): Framing {
+  const seatSlots = layout.slots.filter((s) => s.entry.kind === "row");
+  const first = seatSlots[0];
+  const last = seatSlots[seatSlots.length - 1];
+  const firstZ = first?.z ?? layout.zMin;
+  const lastZ = last?.z ?? layout.zMax;
+  const lastY = last?.y ?? 0;
   const midZ = (firstZ + lastZ) / 2;
-  const look = new THREE.Vector3(0, Math.max(1.5, lastY * 0.42), midZ);
+  const look = new THREE.Vector3(0, Math.max(1.4, lastY * 0.42), midZ);
 
-  // Keep the aerial camera below the ceiling and in front of the back wall.
-  const maxUp = preset.auditorium.ceilingHeight - 1.0 - look.y;
-  const maxBack = lastZ + 3.0 - 1.2 - midZ;
+  const maxUp = layout.ceilingHeight - 1.0 - look.y;
+  const maxBack = layout.zMax - 1.0 - midZ;
   const aerialRadius = clamp(
     Math.min(
       maxUp / Math.max(0.2, Math.cos(AERIAL.phi)),
       maxBack / Math.max(0.2, Math.sin(AERIAL.phi))
     ),
-    7,
-    22
+    6,
+    20
   );
 
-  // Side camera sits outside the near (+X) wall, which is hidden in side mode,
-  // but must stay below the ceiling so the roof doesn't occlude the rake.
-  const sideRadius = clamp(
-    Math.max(12, preset.auditorium.width * 0.85),
-    12,
-    26
-  );
+  const sideRadius = clamp(Math.max(10, layout.width * 0.82), 10, 24);
 
-  const halfW = preset.auditorium.width / 2 - 1;
+  const halfW = layout.width / 2 - 0.8;
   const fitPoints = [
     new THREE.Vector3(-halfW, 0, firstZ),
     new THREE.Vector3(halfW, 0, firstZ),
-    new THREE.Vector3(-halfW, lastY + 1.5, lastZ),
-    new THREE.Vector3(halfW, lastY + 1.5, lastZ),
+    new THREE.Vector3(-halfW, lastY + 1.4, lastZ),
+    new THREE.Vector3(halfW, lastY + 1.4, lastZ),
   ];
 
   return { look, aerialRadius, sideRadius, fitPoints };
@@ -93,43 +81,40 @@ function fitFov(
     p.copy(pt).sub(pos).applyMatrix4(inv);
     const depth = -p.z;
     if (depth <= 0.001) continue;
-    tanHalf = Math.max(tanHalf, Math.abs(p.y) / depth, Math.abs(p.x) / depth / aspect);
+    tanHalf = Math.max(
+      tanHalf,
+      Math.abs(p.y) / depth,
+      Math.abs(p.x) / depth / aspect
+    );
   }
-  const fov = 2 * Math.atan(tanHalf * 1.12) * DEG; // 12 % breathing room
-  return clamp(fov, 38, 72);
+  return clamp(2 * Math.atan(tanHalf * 1.12) * DEG, 34, 74);
 }
 
 export default function CameraRig() {
   const { camera, gl } = useThree();
 
-  // Persistent orbit state, per non-FP mode.
   const aerial = useRef({ ...AERIAL });
   const side = useRef({ ...SIDE });
-  // First-person look-around offsets.
   const fp = useRef({ yaw: 0, pitch: 0 });
+  const lookAt = useRef(new THREE.Vector3(0, 3, 0));
 
-  const lookAt = useRef(new THREE.Vector3(0, 4, 0));
+  const mode = useBookingStore((s) => s.cameraMode);
+  const focusedSeatId = useBookingStore((s) => s.focusedSeatId);
+  const showtimeId = useBookingStore((s) => s.showtimeId);
+  const layout = useBookingStore((s) => s.screening?.layout ?? null);
 
-  const mode = useTheatreStore((s) => s.cameraMode);
-  const focusedSeatId = useTheatreStore((s) => s.focusedSeatId);
-  const screenId = useTheatreStore((s) => s.screenId);
-  const frame = useRef<Framing>(
-    frameFor(useTheatreStore.getState().screenId)
-  );
+  const frame = useRef<Framing | null>(layout ? frameFor(layout) : null);
 
-  // Rebuild framing whenever the auditorium changes.
+  // Rebuild framing whenever the screening changes (different hall or house).
   useEffect(() => {
-    frame.current = frameFor(screenId);
-  }, [screenId]);
-
-  // Clean camera reset on a screen switch: restore default orbit angles and
-  // snap straight into the new hall's aerial establishing shot rather than
-  // gliding from the previous room (which reads as flying through walls).
-  useEffect(() => {
+    if (!layout) return;
+    frame.current = frameFor(layout);
+    // Clean reset: snap straight into the new hall's establishing shot rather
+    // than gliding through the walls of the previous one.
     aerial.current = { ...AERIAL };
     side.current = { ...SIDE };
     fp.current = { yaw: 0, pitch: 0 };
-    const f = frameFor(screenId);
+    const f = frame.current;
     const pos = new THREE.Vector3(
       f.look.x + f.aerialRadius * Math.sin(AERIAL.phi) * Math.sin(AERIAL.theta),
       f.look.y + f.aerialRadius * Math.cos(AERIAL.phi),
@@ -143,10 +128,9 @@ export default function CameraRig() {
       camera.updateProjectionMatrix();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screenId]);
+  }, [showtimeId, layout]);
 
-  // Reset look-around offsets whenever the camera mode or focused seat changes
-  // so stale offsets can't fight the transition between seats.
+  // Reset look-around offsets whenever the mode or target seat changes.
   useEffect(() => {
     fp.current.yaw = 0;
     fp.current.pitch = 0;
@@ -173,7 +157,7 @@ export default function CameraRig() {
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      const m = useTheatreStore.getState().cameraMode;
+      const m = useBookingStore.getState().cameraMode;
       if (m === "firstPerson") {
         fp.current.yaw = clamp(fp.current.yaw - dx * 0.005, -1.1, 1.1);
         fp.current.pitch = clamp(fp.current.pitch - dy * 0.004, -0.6, 0.6);
@@ -198,15 +182,17 @@ export default function CameraRig() {
     };
   }, [gl]);
 
-  const targetPos = useRef(new THREE.Vector3(0, 12, 10));
-  const targetLook = useRef(new THREE.Vector3(0, 3, -2));
+  const targetPos = useRef(new THREE.Vector3(0, 10, 8));
+  const targetLook = useRef(new THREE.Vector3(0, 3, 0));
 
   useFrame((_, delta) => {
-    const state = useTheatreStore.getState();
-    const seats = state.seats;
-    const m = state.cameraMode;
-    const preset = getPreset(state.screenId);
+    const state = useBookingStore.getState();
+    const screening = state.screening;
     const f = frame.current;
+    if (!screening || !f) return;
+
+    const seats = screening.seats;
+    const m = state.cameraMode;
     const seat =
       seats.find((s) => s.id === state.focusedSeatId) ??
       seats.find((s) => state.selectedSeatIds.includes(s.id)) ??
@@ -217,11 +203,11 @@ export default function CameraRig() {
     if (m === "firstPerson" && seat) {
       const eye = eyePosition(seat);
       targetPos.current.set(eye.x, eye.y, eye.z);
-      const center = screenCenter(preset);
+      const c = screening.layout.screenCenter;
       const fwd = new THREE.Vector3(
-        center.x - eye.x,
-        center.y - eye.y,
-        center.z - eye.z
+        c.x - eye.x,
+        c.y - eye.y,
+        c.z - eye.z
       ).normalize();
       const euler = new THREE.Euler(fp.current.pitch, fp.current.yaw, 0, "YXZ");
       fwd.applyEuler(euler);
@@ -229,31 +215,32 @@ export default function CameraRig() {
       targetFov = 62;
     } else if (m === "side") {
       targetPos.current.set(
-        f.look.x + f.sideRadius * Math.sin(side.current.phi) * Math.sin(side.current.theta),
-        // Stay below the roof so the ceiling plane can't occlude the rake.
+        f.look.x +
+          f.sideRadius * Math.sin(side.current.phi) * Math.sin(side.current.theta),
         Math.min(
-          preset.auditorium.ceilingHeight - 0.9,
+          screening.layout.ceilingHeight - 0.9,
           f.look.y + f.sideRadius * Math.cos(side.current.phi)
         ),
-        f.look.z + f.sideRadius * Math.sin(side.current.phi) * Math.cos(side.current.theta)
+        f.look.z +
+          f.sideRadius * Math.sin(side.current.phi) * Math.cos(side.current.theta)
       );
       targetLook.current.copy(f.look);
       targetFov = fitFov(camera, targetPos.current, f.look, f.fitPoints);
     } else {
-      // Aerial overview (default when no seat / not first-person).
       targetPos.current.set(
-        f.look.x + f.aerialRadius * Math.sin(aerial.current.phi) * Math.sin(aerial.current.theta),
+        f.look.x +
+          f.aerialRadius * Math.sin(aerial.current.phi) * Math.sin(aerial.current.theta),
         f.look.y + f.aerialRadius * Math.cos(aerial.current.phi),
-        f.look.z + f.aerialRadius * Math.sin(aerial.current.phi) * Math.cos(aerial.current.theta)
+        f.look.z +
+          f.aerialRadius * Math.sin(aerial.current.phi) * Math.cos(aerial.current.theta)
       );
       targetLook.current.copy(f.look);
       targetFov = fitFov(camera, targetPos.current, f.look, f.fitPoints);
     }
 
-    // Smoothly glide position, look target and FOV.
-    const kPos = Math.min(1, delta * 4);
+    const kPos = Math.min(1, delta * 4.2);
     const kLook = Math.min(1, delta * 8);
-    const kFov = Math.min(1, delta * 4);
+    const kFov = Math.min(1, delta * 4.2);
 
     camera.position.lerp(targetPos.current, kPos);
     lookAt.current.lerp(targetLook.current, kLook);

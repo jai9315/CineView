@@ -1,49 +1,48 @@
 "use client";
 
 import { useEffect } from "react";
-import { useTheatreStore } from "@/store/useTheatreStore";
+import { useBookingStore } from "@/store/useBookingStore";
 import { fetchSeats, broadcast } from "@/lib/seatApi";
 import type { SeatStatus } from "@/types";
 
 /**
- * Keeps the active auditorium's seat inventory in sync across browser tabs:
- *  - polls /api/seats for the current screen every 2s,
- *  - listens on a per-screen BroadcastChannel for instant local-tab updates,
- *  - re-binds and refetches whenever the user switches auditoriums.
+ * Keeps the active showtime's inventory in sync across browser tabs:
+ *  - polls /api/seats for the current showtime every 2.5s,
+ *  - listens on a per-showtime BroadcastChannel for instant local updates,
+ *  - re-binds whenever the user opens a different show or screening.
  */
 export function useSeatSync() {
-  const setSeatsStatus = useTheatreStore((s) => s.setSeatsStatus);
-  const screenId = useTheatreStore((s) => s.screenId);
+  const setSeatsStatus = useBookingStore((s) => s.setSeatsStatus);
+  const showtimeId = useBookingStore((s) => s.showtimeId);
 
   useEffect(() => {
+    if (!showtimeId) return;
     let cancelled = false;
 
     const apply = (statuses: Record<string, SeatStatus> | null) => {
-      // Guard: a snapshot from the previous auditorium must not leak in.
       if (statuses && !cancelled) setSeatsStatus(statuses);
     };
 
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== "undefined") {
-      channel = new BroadcastChannel(`cineview-seats:${screenId}`);
+      channel = new BroadcastChannel(`cineview-seats:${showtimeId}`);
       channel.onmessage = (
-        e: MessageEvent<{ screenId: string; statuses: Record<string, SeatStatus> }>
+        e: MessageEvent<{ showtimeId: string; statuses: Record<string, SeatStatus> }>
       ) => {
-        if (e.data?.screenId === screenId) apply(e.data.statuses);
+        if (e.data?.showtimeId === showtimeId) apply(e.data.statuses);
       };
     }
 
-    const poll = () => fetchSeats(screenId).then(apply);
+    const poll = () => fetchSeats(showtimeId).then(apply);
     poll();
-    const iv = setInterval(poll, 2000);
+    const iv = setInterval(poll, 2500);
 
     return () => {
       cancelled = true;
       clearInterval(iv);
       channel?.close();
     };
-  }, [setSeatsStatus, screenId]);
+  }, [setSeatsStatus, showtimeId]);
 }
 
-// Re-export so a single import site can also push updates.
 export { broadcast };

@@ -3,9 +3,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ThreeEvent } from "@react-three/fiber";
-import { SEAT_GEOMETRY, getPreset } from "@/config/theatreConfig";
+import { SEAT_GEOMETRY } from "@/config/theatreConfig";
 import { limb, loftGeometry, merge, slab } from "@/utils/proceduralGeometry";
-import { useTheatreStore } from "@/store/useTheatreStore";
+import { useBookingStore } from "@/store/useBookingStore";
 import type { Seat, SeatCategory } from "@/types";
 
 /**
@@ -26,6 +26,9 @@ import type { Seat, SeatCategory } from "@/types";
  *     -Z faces the screen, so a seat's own x/y/z is a pure translation.
  * ---------------------------------------------------------------------------
  */
+
+/** Stable empty list so zustand selectors never re-run on `undefined`. */
+const EMPTY_SEATS: Seat[] = [];
 
 const dummy = new THREE.Object3D();
 
@@ -442,9 +445,9 @@ function ChairSet({ seats, category }: ChairSetProps) {
     [parts, materials]
   );
 
-  const toggleSeat = useTheatreStore((s) => s.toggleSeat);
-  const setHovered = useTheatreStore((s) => s.setHovered);
-  const hoveredId = useTheatreStore((s) => s.hoveredSeatId);
+  const toggleSeat = useBookingStore((s) => s.toggleSeat);
+  const setHovered = useBookingStore((s) => s.setHovered);
+  const hoveredId = useBookingStore((s) => s.hoveredSeatId);
 
   // Place every part instance at its seat (plus a whisper of per-seat jitter so
   // a row never looks machine-perfect), then lift the hovered chair slightly.
@@ -835,10 +838,10 @@ function Audience({ seats }: { seats: Seat[] }) {
  * small floating seat tag. The upholstery is never recoloured.
  */
 function SelectionOverlays() {
-  const seats = useTheatreStore((s) => s.seats);
-  const selectedIds = useTheatreStore((s) => s.selectedSeatIds);
-  const focusedId = useTheatreStore((s) => s.focusedSeatId);
-  const hoveredId = useTheatreStore((s) => s.hoveredSeatId);
+  const seats = useBookingStore((s) => s.screening?.seats ?? EMPTY_SEATS);
+  const selectedIds = useBookingStore((s) => s.selectedSeatIds);
+  const focusedId = useBookingStore((s) => s.focusedSeatId);
+  const hoveredId = useBookingStore((s) => s.hoveredSeatId);
   const selected = seats.filter((s) => selectedIds.includes(s.id));
   const hovered = seats.find((s) => s.id === hoveredId) ?? null;
 
@@ -969,9 +972,9 @@ function makeTagTexture(id: string, focused: boolean): THREE.Texture {
 
 /** Which seat the user should look at: a gentle gold pool of light. */
 function BestSeatGuide() {
-  const seats = useTheatreStore((s) => s.seats);
-  const bestId = useTheatreStore((s) => s.bestSeatId);
-  const selectedIds = useTheatreStore((s) => s.selectedSeatIds);
+  const seats = useBookingStore((s) => s.screening?.seats ?? EMPTY_SEATS);
+  const bestId = useBookingStore((s) => s.screening?.bestSeatId ?? null);
+  const selectedIds = useBookingStore((s) => s.selectedSeatIds);
   const best = seats.find((s) => s.id === bestId) ?? null;
   if (!best || selectedIds.includes(best.id)) return null;
   return (
@@ -1002,10 +1005,8 @@ function BestSeatGuide() {
 /* ------------------------------------------------------------------ */
 
 export default function Seats3D() {
-  const seats = useTheatreStore((s) => s.seats);
-  const screenId = useTheatreStore((s) => s.screenId);
-  const preset = getPreset(screenId);
-
+  const seats = useBookingStore((s) => s.screening?.seats ?? EMPTY_SEATS);
+  
   const byCategory = useMemo(() => {
     const groups: Record<SeatCategory, Seat[]> = {
       Normal: [],

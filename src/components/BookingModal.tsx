@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
-import { useTheatreStore } from "@/store/useTheatreStore";
-import { CURRENCY } from "@/config/theatreConfig";
+import { useBookingStore, selectionSummary } from "@/store/useBookingStore";
+import { CURRENCY } from "@/data/vijayawadaData";
 
 /** Decorative, deterministic SVG "QR" built from the ticket id. */
 function QrSvg({ value, size = 140 }: { value: string; size?: number }) {
@@ -59,18 +59,18 @@ function QrSvg({ value, size = 140 }: { value: string; size?: number }) {
 }
 
 export default function BookingModal() {
-  const booking = useTheatreStore((s) => s.booking);
-  const openBooking = useTheatreStore((s) => s.openBooking);
-  const cancelBooking = useTheatreStore((s) => s.cancelBooking);
-  const confirmBooking = useTheatreStore((s) => s.confirmBooking);
-  const dismissBooking = useTheatreStore((s) => s.dismissBooking);
+  const booking = useBookingStore((s) => s.booking);
+  const openBooking = useBookingStore((s) => s.openBooking);
+  const cancelBooking = useBookingStore((s) => s.cancelBooking);
+  const confirmBooking = useBookingStore((s) => s.confirmBooking);
+  const dismissBooking = useBookingStore((s) => s.dismissBooking);
 
   if (booking.phase === "idle") return null;
 
   const ticket = booking.ticket;
 
   return (
-    <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className="w-full max-w-sm rounded-2xl border border-cinema-border bg-cinema-panel p-5 shadow-2xl">
         {booking.phase === "locking" && (
           <div className="py-10 text-center text-cinema-muted">
@@ -101,23 +101,28 @@ function ModalBody({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const seats = useTheatreStore((s) => s.seats);
-  const selectedIds = useTheatreStore((s) => s.selectedSeatIds);
-  const preset = useTheatreStore((s) => s.preset);
-  const summary = useMemo(() => {
-    const sel = seats.filter((s) => selectedIds.includes(s.id));
-    const subtotal = sel.reduce((a, s) => a + preset.pricing[s.category], 0);
-    return { seats: sel, subtotal };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seats, selectedIds, preset]);
+  const screening = useBookingStore((s) => s.screening);
+  const selectedIds = useBookingStore((s) => s.selectedSeatIds);
+  const showtime = screening?.showtime;
+  const summary = useMemo(
+    () => selectionSummary(screening?.seats ?? [], selectedIds),
+    [screening, selectedIds]
+  );
 
   return (
     <>
       <div className="mb-4 text-center">
         <div className="text-lg font-bold text-white">Confirm Booking</div>
         <div className="text-[11px] text-cinema-muted">
-          Seats will be held for 3 minutes
+          {showtime
+            ? `${showtime.screenName} · ${showtime.format} · ${showtime.time}`
+            : "Seats will be held for 3 minutes"}
         </div>
+        {showtime && (
+          <div className="mt-1 text-[10px] text-cinema-muted">
+            Seats will be held for 3 minutes
+          </div>
+        )}
       </div>
       <div className="mb-3 flex flex-wrap justify-center gap-1.5">
         {summary.seats.map((s) => (
@@ -125,7 +130,11 @@ function ModalBody({
             key={s.id}
             className="rounded-md bg-cinema-panel2 px-2 py-1 text-[11px] font-semibold text-slate-100"
           >
-            {s.id}
+            {s.row}-{s.number}
+            <span className="ml-1 text-[9px] font-normal text-cinema-muted">
+              {CURRENCY}
+              {s.price}
+            </span>
           </span>
         ))}
       </div>
@@ -184,9 +193,21 @@ function TicketCard({
               <span className="text-slate-100">{ticket.format}</span>
             </div>
             <div>
-              <span className="block uppercase tracking-wider">Show</span>
-              <span className="text-slate-100">{ticket.showtime}</span>
+              <span className="block uppercase tracking-wider">Screen</span>
+              <span className="text-slate-100">{ticket.screen}</span>
             </div>
+            <div>
+              <span className="block uppercase tracking-wider">Show</span>
+              <span className="text-slate-100">
+                {ticket.date} · {ticket.showtime}
+              </span>
+            </div>
+            {ticket.tiers.length > 0 && (
+              <div>
+                <span className="block uppercase tracking-wider">Class</span>
+                <span className="text-slate-100">{ticket.tiers.join(" · ")}</span>
+              </div>
+            )}
             <div>
               <span className="block uppercase tracking-wider">Seats</span>
               <span className="font-semibold text-cinema-accent">

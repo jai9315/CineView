@@ -2,14 +2,16 @@
 
 **Pick a seat by actually sitting in it.**
 
-CineView 3D turns a flat cinema seating chart into a live, parametric 3D
-auditorium. Switch between three very different rooms, drop into any seat in
-first person, and let a geometry-aware recommender find the best spot for how
-*you* like to watch a film — then book it.
+CineView 3D is a District-style movie booking app for **Vijayawada, Andhra
+Pradesh**. Pick a film, pick a theatre and showtime, tap a seat on the 2D map —
+then press **View in 3D** and walk into the *exact same* auditorium, where the
+very seat you tapped is waiting for you. A geometry-aware recommender can find
+the best spot for how *you* like to watch a film, and you book it without ever
+leaving the flow.
 
 > Prototype scope: no auth, payments, multi-city or database. Seat inventory is
-> an in-memory server store with 2-second polling + `BroadcastChannel` sync
-> across tabs. Everything geometric is generated at runtime from one config.
+> an in-memory server store keyed by showtime, with 2.5-second polling +
+> `BroadcastChannel` sync across tabs.
 
 ---
 
@@ -20,7 +22,49 @@ first person, and let a geometry-aware recommender find the best spot for how
 | 1 | Parametric auditorium, 2D seat map ⇄ 3D scene, camera rig, live trailer, geometry seat score |
 | 2 | Contoured instanced chairs, booked-seat silhouettes, multi-seat selection, lock → book → ticket flow |
 | **3** | **Three auditorium presets, Compare Screens drawer, preference-based seat recommender** |
-| **4** | **Sculpted chairs, anatomically proportioned audience, cinematic lighting** |
+| **4** | Sculpted chairs, anatomically proportioned audience, cinematic lighting |
+| **5** | **District-style Vijayawada app + an explicit 2D seat matrix that drives the 3D hall** |
+
+### Milestone 5 in detail — the 2D map *is* the source of truth
+
+Real halls are not symmetric. Capital Cinemas SC 3 prints a back row of 14 GOLD
+seats, a 6-seat left wing on rows J–H that shrinks to 3 seats from row G onward,
+a 2-column centre aisle and a cross-aisle between F and E. Milestone 4's
+parametric generator could describe none of that.
+
+So the generator is gone. Every screen is now authored as a literal seat matrix:
+
+```ts
+// src/data/vijayawadaData.ts
+function capitalSc3Grid(): AuditoriumGrid {
+  const COLS = 22;
+  const blank = () => Array.from({ length: COLS }, () => null);
+  // null  → void: walkway, cut-out, or aisle
+  // seat  → { kind: "seat", number, tier }
+}
+```
+
+`buildGridLayout()` (`src/config/theatreGeometry.ts`) is the single place that
+turns that matrix into world coordinates, so the two views cannot disagree:
+
+| Concern | Rule derived from the matrix |
+| ------- | ---------------------------- |
+| X position | `x = (col − centreOfOccupiedCols) · pitch` — an asymmetric wing lands off-axis |
+| Z position | rows walked **front → back**; each cross-aisle adds its own landing depth |
+| Y (rake) | `y = physicalRowIndex · riserHeight`, cross-aisles excluded from the count |
+| Chairs | one per non-null cell, nothing anywhere else |
+| People | one per `booked` seat, at that seat's exact `(x, y, z)` |
+| Walkways | interior void runs become lit floor strips **on their own tread**, so they step with the rake |
+| Tier prices | `3D GOLD : ₹330` / `3D EXECUTIVE : ₹212` come straight from the grid's tiers |
+
+Because rows are authored the way a booking page prints them (back row first)
+but the rake must be built from the screen backwards, `AuditoriumGrid.rowOrder`
+declares the authoring order and the layout sorts by *physical* index. Without
+that, Row Z — the gold back row — would have been rendered in front of Row AA.
+
+Everything else survives from earlier milestones: sculpted instanced chairs,
+proportioned audience, Seat Quality Score, Seat/Aerial/Side cameras and trailer
+playback all operate on the new grid seats.
 
 ### Milestone 4 in detail — visual realism
 
@@ -39,7 +83,7 @@ Every hard edge is bevelled or lofted (`src/utils/proceduralGeometry.ts`):
 backrest curve, `slab` extrudes a rounded profile with bevelled caps, and `limb`
 tapers between two points for stanchions, necks and limbs. Both chairs and
 people are merged into **one geometry per part** and drawn with a single
-`InstancedMesh` — a 378-seat house is ~25 draw calls.
+`InstancedMesh` — a 210-seat house is ~25 draw calls.
 
 **Selection is light, not paint.** Selected seats get an illuminated seat-frame
 outline, a soft cyan rim wash behind the headrest and a floating `G-10`-style
@@ -60,48 +104,34 @@ Two physical constraints were measured, not guessed:
   tucked *inside* the seat width so neighbours never interpenetrate), and
 - **no chair may rise above the sightline of the seat behind it.** The reclining
   backrest pivots at the seat pan so a deep recline travels backwards instead of
-  upwards; in Screen 3 (0.24 m rake) every headrest stays ~0.17 m below the eye.
+  upwards; in the gentlest hall (0.24 m rake) every headrest stays ~0.17 m below
+  the eye.
 
 Lighting is now a four-source rig rather than flat ambient: the screen
 (`RectAreaLight` + wide bounce), warm aisle step lights, recessed wall sconces,
 and sparse cool ceiling downlights, with a procedural `RoomEnvironment` IBL so
 leather and metal have something to reflect. Fixtures are emissive discs
 wherever a real light would not pay for itself — the hall runs on ~17 point
-lights instead of 40.
+lights instead of 40. Milestone 5 keeps that rig and simply derives its
+geometry (aisle positions, hall length, sconce count) from the grid instead of a
+preset.
 
-### Milestone 3 in detail
+### Milestone 3 in detail — the geometry engine
 
-**1 · Multi-auditorium.** Three fully parametric presets live in
-`src/config/theatreConfig.ts`:
+The Seat Quality Score and the four recommendation presets were introduced
+here, and they now run unchanged on the new grid seats:
 
-| Preset | Screen | Rake | Rows | Seats | Character |
-| ------ | ------ | ---- | ---- | ----- | --------- |
-| `screen1` | **IMAX Laser** — 22 m × 11.5 m | 0.42 m stadium | 14 | 378 | Wall-to-wall, steep stadium seating |
-| `screen2` | **Dolby Atmos** — 18 m × 9 m | 0.34 m balanced | 12 | 272 | The reference room |
-| `screen3` | **Classic Luxe** — 13 m × 6.5 m | 0.24 m gentle | 9 | 142 | Intimate, wide 0.8 m-pitch recliners |
+- **Best Overall (THX sweet spot)** — highest composite score.
+- **Best Adjacent Pair (2 Together)** — contiguous pair, no aisle split.
+- **Max Screen Immersion** — widest useful FOV without neck strain.
+- **Easy Aisle Access** — best seat on a walkway.
 
-Switching screens (top bar, 2D panel, or the Compare drawer) rebuilds the seat
-geometry, re-runs **every** Seat Quality Score, resets the camera into a clean
-aerial establishing shot, and re-syncs the inventory for that room. The 2D map's
-screen artwork even rescales its aspect ratio from the preset.
-
-**2 · Compare Screens.** A toggle opens a side-by-side drawer that maps *your*
-current seat position (row fraction + lateral fraction of the hall) into each
-auditorium and reports FOV, neck tilt, screen distance, off-axis angle,
-sightline and **price** for the equivalent seat — so you can feel exactly what
-the extra ₹ for Screen 1 buys you.
-
-**3 · Preference-based recommender.** Choose a preset, hit **Recommend**, and the
-winning seat(s) are selected while the camera flies into first person:
-
-- **Best Overall (THX sweet spot)** — highest composite geometry score.
-- **Best Adjacent Pair (2 Together)** — scans every contiguous seat pair *within
-  a single block* (an aisle gap disqualifies the pair) and maximises the
-  combined score.
-- **Max Screen Immersion** — widest useful FOV, hard-rejecting blocked
-  sightlines and neck tilts beyond 26°.
-- **Easy Aisle Access** — highest-scoring seat whose neighbour gap is wider than
-  the seat pitch (or at the row end / walkway).
+A fixed 40° "sweet spot" cannot describe a hall this wide (a 20 m screen
+subtends ~99° from the middle of the rake), so each screen declares a *design
+row*, and the reference FOV and eye-to-screen distance are measured there. Seats
+that reproduce those reference values score highest. Verified on SC 3: the
+sweet spot lands on Row F, the front two rows bottom out at 23–32/100, and the
+₹330 GOLD back row scores ~60 — real, not marketing.
 
 ---
 
@@ -109,96 +139,113 @@ winning seat(s) are selected while the camera flies into first person:
 
 ```mermaid
 flowchart TD
-    subgraph Config["Parametric configuration"]
-        P["theatreConfig.ts<br/>SCREEN_PRESETS ×3<br/>room · screen · rows · rake · pricing"]
-        G["Seat generator<br/>computeRowX · splitEven · buildSeats(screenId)"]
+    subgraph Data["Catalogue"]
+        V["vijayawadaData.ts<br/>5 movies · 3 theatres · 4 screens<br/>literal AuditoriumGrid seat matrices"]
+        M["Movie pages<br/>dates · filters · showtime pills"]
     end
 
-    subgraph Score["Geometry engine"]
+    subgraph Grid["Grid engine"]
+        B["buildGridLayout(grid, showtimeId, occupancy)<br/>x · y · z · risers · aisles · tiers"]
+        P["presetFromLayout()"]
         S["seatScoring.ts<br/>FOV · neck tilt · off-axis · distance · sightline"]
         R["recommendSeats()<br/>4 preference presets"]
-        C["compareScreens.ts<br/>relative-position mapping across halls"]
     end
 
     subgraph State["Shared state"]
-        Z["useTheatreStore (Zustand)<br/>screenId · preset · seats · selection<br/>cameraMode · recommendMode · comparison"]
+        Z["useBookingStore (Zustand)<br/>showtimeId · screening · seats · selection<br/>cameraMode · recommendMode · booking"]
     end
 
     subgraph View["React view layer"]
-        M["SeatMap2D.tsx<br/>2D seat grid + switcher"]
-        D["HUD.tsx<br/>switcher · quality card · recommender · compare drawer"]
+        MAT["SeatMatrix.tsx<br/>the matrix, cell for cell"]
+        O3["View3DOverlay.tsx<br/>full-screen hall"]
         R3["R3F Canvas<br/>CinemaEnvironment · Screen3D · Seats3D · CameraRig"]
+        D["HUD.tsx<br/>modes · quality card · recommender · checkout"]
     end
 
     subgraph API["Server"]
-        A["/api/seats?screen=…<br/>in-memory inventory, 3 min locks"]
+        A["/api/seats?showtime=…<br/>in-memory inventory, 3 min locks"]
     end
 
-    P --> G --> S
-    S --> R
-    S --> C
-    G --> Z
+    V --> M --> Z
+    V --> B
+    B --> MAT
+    B --> R3
+    B --> P --> S --> R
     R --> Z
-    C --> D
-    Z --> M
+    Z --> MAT
+    Z --> O3 --> R3
     Z --> D
-    Z --> R3
-    A <-->|"poll 2 s + BroadcastChannel"| Z
-    D -->|"setScreen(id)"| Z
+    A <-->|"poll 2.5 s + BroadcastChannel"| Z
+    MAT -->|"toggleSeat(id)"| Z
+    R3 -->|"toggleSeat(id)"| Z
 ```
 
-**Data flow, once per switch:** `setScreen(id)` → `getPreset(id)` →
-`buildSeats(id)` → `scoreAllSeats(seats, preset)` → `findBestAvailable` →
-store update → the 3D scene re-mounts geometry from the new preset while
-`CameraRig` snaps to the new hall's aerial framing.
+**Data flow, once per showtime:** `loadScreening(showtimeId)` →
+`buildGridLayout(grid, id, occupancy)` → `presetFromLayout` →
+`scoreAllSeats` → `findBestAvailable` → store update. The **2D map and the 3D
+hall render the very same `Seat[]`**, which is why a selection survives the trip
+into 3D and back, and why occupancy can never drift between the two views.
 
 ---
 
-## The parametric auditorium generator
+## The grid engine
 
-Nothing in the scene is hand-placed. One preset object produces the room shell,
-the tiered rake, the screen, the aisle lighting, the 2D grid and every score.
+Nothing in the scene is hand-placed — but nothing is invented either. A screen is
+a matrix, and one function resolves it:
 
 ```
-SCREEN_PRESETS[id] = {
-  auditorium: { width, ceilingHeight },
-  screen:     { width, height, bottomElevation, z },
-  rows:       [{ label, category, seats, pitch? }, …],
-  layout:     { startZ, rowSpacing, riserHeight, seatPitch,
-                centerAisleGap, sideAisleGap },
-  pricing:    { Normal, Executive, Premium, Recliner },
-  scoring?:   { referenceFov?, referenceDistance?, designRowFraction? },
+AuditoriumGrid = {
+  gridCols, rows: [ { kind: "row",   label, cells: (SeatCell|null)[] }
+                  | { kind: "aisle", label } ],
+  tiers:   [{ id, label, price, category }],
+  seatPitch, rowSpacing, aisleRowDepth, riserHeight, startZ,
+  screenWidth, screenHeight, ceilingHeight, sideMargin,
+  rowOrder?: "backToFront" | "frontToBack",
 }
 ```
 
-Per row `i` (0-based):
+Resolved per seat row `p` (0 = front):
 
 ```
-floorY(row i) = i · riserHeight
-z(row i)      = startZ + i · rowSpacing
+y(p)      = p · riserHeight
+x(col)    = (col − centreOfOccupiedCols) · seatPitch
+z         = runs front → back, + rowSpacing per seat row,
+                            + aisleRowDepth per cross-aisle landing
+screenZ   = startZ − max(3.2, rowSpacing · 2.4)
 ```
 
-Each row's seats are split into **four blocks** with a side aisle, a centre
-aisle, a side aisle between them. A remainder-symmetric split keeps the centre
-aisle exactly on `x = 0`:
+A cross-aisle landing sits at the level of the **row in front of it**, so the
+row behind steps up one riser off the landing — the step you actually walk up.
+Treads are solid from the ground to their top (a real raked floor, no floating
+slabs), the front row's tread *is* the floor plane, and treads are emitted
+front → back so render order matches the house.
 
-```
-blocks = splitEven(seatCount, 4)        // remainder → middle blocks first
-total  = seatCount · pitch + centerAisleGap + 2 · sideAisleGap
-x₀     = −total / 2 + pitch / 2
-```
+`presetFromLayout()` projects a resolved grid into the row table the scoring and
+camera modules consume, so `seatScoring.ts` never needs to know which hall it is
+looking at. Adjacency and aisle tests are now matrix-based
+(`gridCol ± 1`, neighbour column is void) rather than world-space gap thresholds
+— which is why a cut-out can never be mistaken for an aisle.
 
-Walkways fall wherever the gap between two consecutive seats exceeds
-`1.25 · pitch` — that single rule feeds the step lights, the 2D aisle spacing
-and the "aisle access" recommender.
+### Occupancy
 
-Derived quantities used by the camera and the room shell:
+`occupancyFor(showtimeId, row, col, …)` is a `mulberry32` hash of
+`showtimeId:row:col`, blended with a centrality weight so the middle fills first
+and the front corners stay empty. It is calibrated so the *mean* over the house
+reproduces the requested ratio, which is what the availability pills
+(`Available` / `Filling fast` / `Almost full`) then report — the pill always
+describes the hall you are about to open.
 
-```
-eyeY(seat)   = floorY + 0.45 (cushion) + 1.15 (eye above cushion) = floorY + 1.60
-screenCentre = (0, bottomElevation + height/2, screen.z)
-roomZMax     = z(lastRow) + 3.0        roomZMin = screen.z − 1.5
-```
+### Verified for Capital Cinemas SC 3
+
+| Check | Result |
+| ----- | ------ |
+| Row Z | 14 seats, `3D GOLD`, ₹330, highest `y`, farthest from screen |
+| Rows J / I / H | 20 seats — 6-seat left wing (cols 1–6) + 14-seat right block |
+| Rows G / F / E–AA | 17 seats — 3-seat left wing (cols 4–6), cols 1–3 void |
+| Centre aisle | cols 7–8 void in every row |
+| Cross-aisle | between E and F, landing 1.50 m, row F steps up 0.30 m |
+| Treads | 13 solid, front → back, none below ground |
+| Chairs / people | 0 overlap at 0.56 m pitch; one person per booked seat |
 
 ---
 
@@ -281,6 +328,12 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
+Walk the three steps: **`/`** → pick a film → **`/movie/[id]`** → pick a
+showtime → **`/book/[showtimeId]`** → tap seats → **View in 3D**.
+
+The booking page renders the matrix server-side, so the seat grid is in the HTML
+on first paint; the 3D hall is a client-only R3F canvas and is code-split.
+
 | Script | What it does |
 | ------ | ------------ |
 | `npm run dev` | Next.js dev server |
@@ -291,10 +344,11 @@ npm run dev          # http://localhost:3000
 
 ### Custom trailer
 
-Drop an MP4 at `public/trailer.mp4`. It is mapped onto the screen mesh with
-`THREE.VideoTexture`; if it is missing or blocked the screen falls back to an
-animated canvas so the app always works offline. A public sample is attempted
-before the canvas fallback. HUD Play/Pause/Mute control it.
+Each film in `src/data/vijayawadaData.ts` carries a `trailerUrl`; drop an MP4 at
+`public/trailer.mp4` to override them all. The video is mapped onto the screen
+mesh with `THREE.VideoTexture`; if it is missing or blocked the screen falls back
+to an animated canvas so the app always works offline. The in-3D HUD controls
+play/pause and mute.
 
 ## Deploy to Vercel
 
@@ -320,29 +374,53 @@ for Redis/Postgres if you need multi-instance persistence.
 ```
 src/
   app/
-    page.tsx                 entry
-    api/seats/route.ts       per-screen in-memory inventory + locks
-  config/theatreConfig.ts    presets, generator, derived helpers, pricing
-  types/index.ts             Seat, SeatScore, ScreenPreset, Comparison…
-  store/useTheatreStore.ts   Zustand: screen switching, selection, booking
+    page.tsx                          step 1 — hero + movie grid
+    movie/[id]/page.tsx               step 2 — dates, filters, theatre cards
+    book/[showtimeId]/page.tsx        step 3 — 2D seat map + "View in 3D"
+    api/seats/route.ts                per-showtime in-memory inventory + locks
+  data/vijayawadaData.ts              movies, theatres, screens, literal seat matrices
+  config/
+    theatreGeometry.ts                the grid engine: buildGridLayout, occupancy, adapter
+    theatreConfig.ts                  shared seat/human geometry + palette
+  types/index.ts                      AuditoriumGrid, GridLayout, Seat, Showtime, Movie…
+  store/useBookingStore.ts            Zustand: showtime-scoped screening, selection, booking
   utils/
-    seatScoring.ts           geometry scores + recommendation presets
-    compareScreens.ts        cross-auditorium position mapping
-    proceduralGeometry.ts    loft / bevel-slab / limb builders + geometry merge
-  hooks/useSeatSync.ts       per-screen polling + BroadcastChannel
-  lib/seatApi.ts             typed client for /api/seats
+    gridScene.ts                      grid → treads, walkways, row spans
+    seatScoring.ts                    geometry scores + recommendation presets
+    proceduralGeometry.ts             loft / bevel-slab / limb builders + geometry merge
+  hooks/useSeatSync.ts                per-showtime polling + BroadcastChannel
+  lib/seatApi.ts                      typed client for /api/seats
   components/
-    CineViewApp.tsx          composition (2D panel + 3D + HUD)
-    SeatMap2D.tsx            2D seat map, aspect-aware screen, switcher
-    ScreenSwitcher.tsx       auditorium tabs (top bar + 2D panel)
-    SceneCanvas.tsx          R3F <Canvas> (client-only)
-    CinemaEnvironment.tsx    shell, carpet tiers, sconces, downlights, screen bounce
-    Screen3D.tsx             trailer + glow, resizes with the preset
-    Seats3D.tsx              sculpted chairs, seated audience, selection overlays
-    CameraRig.tsx            preset-aware modes + clean reset on switch
-    HUD.tsx                  switcher, quality card, recommender, compare
-    BookingModal.tsx         lock → confirm → ticket
+    site/Navbar.tsx                   locked Vijayawada location, search, Movies tab
+    site/Poster.tsx                   procedural poster art (no licensed stills)
+    site/ShowtimeList.tsx             date strip, filter pills, theatre cards
+    booking/BookingScreen.tsx         step 3 shell: switcher, tiers, CTA, checkout bar
+    booking/SeatMatrix.tsx            the printed matrix, rendered cell for cell
+    booking/View3DOverlay.tsx         full-screen 3D hall + HUD
+    SceneCanvas.tsx                   R3F <Canvas> (client-only)
+    CinemaEnvironment.tsx             grid-derived treads, walkways, lighting rig
+    Screen3D.tsx                      trailer + glow, sized from the layout
+    Seats3D.tsx                       sculpted chairs, seated audience, selection overlays
+    CameraRig.tsx                     grid-framed Aerial / Side / Seat View
+    HUD.tsx                           modes, quality card, recommender, trailer, checkout
+    BookingModal.tsx                  lock → confirm → ticket
 ```
+
+## Seat inventory API
+
+`/api/seats` is keyed by **showtime**, so two shows in the same hall never share
+inventory. Starting occupancy is the deterministic `mulberry32` pattern, and
+mutations are applied on top:
+
+| Request | Effect |
+| ------- | ------ |
+| `GET /api/seats?showtime=<id>` | full `{ seatId: "available" \| "locked" \| "booked" }` snapshot |
+| `POST { action: "lock",   showtime, ids }` | available → locked, 3-minute TTL |
+| `POST { action: "unlock", showtime, ids }` | locked → available |
+| `POST { action: "book",   showtime, ids }` | available/locked → booked |
+
+Expired locks are swept on every request, and the client mirrors the server in
+other tabs over `BroadcastChannel` while polling every 2.5 s.
 
 ## Tech
 
