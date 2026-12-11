@@ -9,6 +9,10 @@ very seat you tapped is waiting for you. A geometry-aware recommender can find
 the best spot for how *you* like to watch a film, and you book it without ever
 leaving the flow.
 
+CineView also ships as a **Manifest V3 Chrome extension**: on a live seat-layout
+page (District) it scrapes the real matrix and opens *that* auditorium in 3D
+through a dedicated [`/embed`](#chrome-extension) route.
+
 > Prototype scope: no auth, payments, multi-city or database. Seat inventory is
 > an in-memory server store keyed by showtime, with 2.5-second polling +
 > `BroadcastChannel` sync across tabs.
@@ -23,7 +27,8 @@ leaving the flow.
 | 2 | Contoured instanced chairs, booked-seat silhouettes, multi-seat selection, lock → book → ticket flow |
 | **3** | **Three auditorium presets, Compare Screens drawer, preference-based seat recommender** |
 | **4** | Sculpted chairs, anatomically proportioned audience, cinematic lighting |
-| **5** | **District-style Vijayawada app + an explicit 2D seat matrix that drives the 3D hall** |
+| **5** | District-style Vijayawada app + an explicit 2D seat matrix that drives the 3D hall |
+| **6** | **`/embed` viewer + Chrome extension that turns a live District seat map into the same 3D hall** |
 
 ### Milestone 5 in detail — the 2D map *is* the source of truth
 
@@ -375,6 +380,7 @@ for Redis/Postgres if you need multi-instance persistence.
 src/
   app/
     page.tsx                          step 1 — hero + movie grid
+    embed/page.tsx                    full-screen 3D viewer for the extension
     movie/[id]/page.tsx               step 2 — dates, filters, theatre cards
     book/[showtimeId]/page.tsx        step 3 — 2D seat map + "View in 3D"
     api/seats/route.ts                per-showtime in-memory inventory + locks
@@ -390,7 +396,12 @@ src/
     proceduralGeometry.ts             loft / bevel-slab / limb builders + geometry merge
   hooks/useSeatSync.ts                per-showtime polling + BroadcastChannel
   lib/seatApi.ts                      typed client for /api/seats
+  embed/
+    bridge.ts                         postMessage contract + runtime guard
+    payloadToGrid.ts                  scraped payload → AuditoriumGrid
+    embedScreening.ts                 payload → scored Screening
   components/
+    embed/EmbedApp.tsx                /embed shell: handshake + selection mirror
     site/Navbar.tsx                   locked Vijayawada location, search, Movies tab
     site/Poster.tsx                   procedural poster art (no licensed stills)
     site/ShowtimeList.tsx             date strip, filter pills, theatre cards
@@ -405,6 +416,41 @@ src/
     HUD.tsx                           modes, quality card, recommender, trailer, checkout
     BookingModal.tsx                  lock → confirm → ticket
 ```
+
+## Chrome extension
+
+The extension injects a **View in 3D** button on seat-layout pages and hosts a
+full-screen `/embed` viewer in an overlay iframe. The scraped page becomes an
+`AuditoriumGrid` exactly like the built-in screens, so the 3D hall, the Seat
+Quality Score and the camera rig all work unmodified.
+
+```
+district.in seat layout ──scrape──▶ payload ──postMessage──▶ /embed ──▶ 3D hall
+        ▲                                                        │
+        └────────── click the real seat buttons ◀──── selection ─┘
+```
+
+Install (unpacked):
+
+```bash
+npm run dev                                  # serves /embed on :3000
+# chrome://extensions → Developer mode → Load unpacked → ./extension
+```
+
+Then open `test/fixtures/district-seatmap.html` over http (content scripts do
+not run on `file://`) and press **View in 3D**. Full details, the message
+contract and the payload schema live in
+[`extension/README.md`](extension/README.md).
+
+### What the scraper has to get right
+
+| Concern | Handling |
+| ------- | -------- |
+| Row labels | Majority vote of each seat's own id/aria label (`"H-12"` → `H`), then the row container, then a letter fallback |
+| Aisles & cut-outs | `colIndex` is derived from on-screen X, so gaps survive as **missing** columns — `gridCols` is the max column, not `seats.length` |
+| Row order | Payload rows are physical front→back; `AuditoriumGrid` is authored back→front, so the converter reverses and declares `rowOrder` |
+| Tiers & prices | `data-price`/`data-tier` attributes → a legend row printed above the block (`3D GOLD ₹330`) → nearest preceding named sibling |
+| Selecting in 3D | Every seat DOM node gets `data-cineview-seat`, so the content script clicks the real button rather than faking state |
 
 ## Seat inventory API
 
@@ -421,6 +467,21 @@ mutations are applied on top:
 
 Expired locks are swept on every request, and the client mirrors the server in
 other tabs over `BroadcastChannel` while polling every 2.5 s.
+
+## Chrome extension (source)
+
+```
+extension/
+  manifest.json      MV3: permissions, content script, popup, icons
+  seatParser.js      page → EmbedLayoutPayload (rows, seats, tiers, domKeys)
+  content.js         injects the CTA, hosts the overlay, mirrors selection
+  content.css        scoped high-specificity styling
+  background.js      stateless service worker (popup → tab)
+  popup.html/js      viewer URL + auto-open, manual launch
+  icons/             generated 16/48/128 px badges
+test/fixtures/
+  district-seatmap.html   static District-shaped page for local testing
+```
 
 ## Tech
 

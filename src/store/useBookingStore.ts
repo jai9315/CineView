@@ -30,6 +30,16 @@ export interface Screening {
   preset: ScreenPreset;
   seats: Seat[];
   bestSeatId: string | null;
+  /**
+   * Set only when the layout came from an external seat map (the District
+   * extension bridge). `domKey` maps a seat back to the host page's real DOM.
+   */
+  embed?: {
+    domKeys: Map<string, string>;
+    movieTitle: string;
+    theatreInfo: string;
+    sourceUrl?: string;
+  };
 }
 
 /** Re-derive the layout object's seat list after a status change. */
@@ -44,9 +54,61 @@ export function buildScreening(showtimeId: string): Screening | null {
   const grid = getGrid(showtime.screenId);
   if (!grid) return null;
 
-  const rawLayout = buildGridLayout(grid, showtime.id, showtime.occupancy);
+  return screeningFromGrid(grid, {
+    showtime,
+    occupancy: showtime.occupancy,
+  });
+}
+
+/**
+ * Score + assemble a screening from any grid.
+ *
+ * Shared by the built-in catalogue and the extension bridge, so an externally
+ * supplied seat map is scored by exactly the same geometry engine — a seat is
+ * worth the same in 3D whether it came from our own data or a live page.
+ */
+export function screeningFromGrid(
+  grid: AuditoriumGrid,
+  opts: {
+    showtime: Showtime;
+    occupancy?: number;
+    /** Pre-set statuses keyed by seat id (externally scraped maps). */
+    statuses?: Map<string, SeatStatus>;
+    /** domKey per seat id, for mapping back to the host page. */
+    domKeys?: Map<string, string>;
+    embed?: { movieTitle: string; theatreInfo: string; sourceUrl?: string };
+  }
+): Screening {
+  const { showtime } = opts;
+  const rawLayout = buildGridLayout(
+    grid,
+    showtime.id,
+    opts.occupancy ?? 0
+  );
+
+  // Externally scraped statuses win over the generated occupancy pattern: the
+  // live page is the authority on which seats are actually taken.
+  let baseSeats = rawLayout.seats;
+  if (opts.statuses && opts.statuses.size > 0) {
+    baseSeats = baseSeats.map((seat) => {
+      const st = opts.statuses!.get(seat.id);
+      const domKey = opts.domKeys?.get(seat.id);
+      if (!st && !domKey) return seat;
+      return {
+        ...seat,
+        status: st === "booked" ? "booked" : "available",
+        domKey: domKey ?? seat.domKey,
+      };
+    });
+  } else if (opts.domKeys && opts.domKeys.size > 0) {
+    baseSeats = baseSeats.map((seat) => {
+      const domKey = opts.domKeys!.get(seat.id);
+      return domKey ? { ...seat, domKey } : seat;
+    });
+  }
+
   const preset = presetFromLayout(rawLayout);
-  const scored = scoreAllSeats(rawLayout.seats, preset);
+  const scored = scoreAllSeats(baseSeats, preset);
   const best = findBestAvailable(scored);
   const bestSeatId = best?.id ?? null;
   const seats = scored.map((s) =>
@@ -57,7 +119,17 @@ export function buildScreening(showtimeId: string): Screening | null {
   // unscored array in place silently zeroed every Seat Quality Score on the
   // first poll.
   const layout = withSeats(rawLayout, seats);
-  return { showtime, grid, layout, preset, seats, bestSeatId };
+  return {
+    showtime,
+    grid,
+    layout,
+    preset,
+    seats,
+    bestSeatId,
+    embed: opts.embed
+      ? { ...opts.embed, domKeys: opts.domKeys ?? new Map() }
+      : undefined,
+  };
 }
 
 
@@ -82,6 +154,8 @@ interface BookingState {
 
   /* --- actions --------------------------------------------------------- */
   loadScreening: (showtimeId: string) => void;
+  /** Install an externally built screening (extension / embed route). */
+  loadScreeningObject: (screening: Screening) => void;
   setSeatsStatus: (statuses: Record<string, SeatStatus>) => void;
   toggleSeat: (id: string) => void;
   clearSelection: () => void;
@@ -154,6 +228,24 @@ export const useBookingStore = create<BookingState>((set, get) => ({
    * poll would remount the rig into its establishing shot — the "camera jumps
    * every two seconds" glitch.
    */
+  loadScreeningObject: (screening) => {
+    const current = get();
+    const same =
+      current.screening?.showtime.id === screening.showtime.id &&
+      current.screening?.seats.length === screening.seats.length;
+    set({
+      showtimeId: screening.showtime.id,
+      screening,
+      // Re-applying the same live layout must not throw away a selection.
+      selectedSeatIds: same ? current.selectedSeatIds : [],
+      focusedSeatId: same ? current.focusedSeatId : null,
+      hoveredSeatId: null,
+      cameraMode: same ? current.cameraMode : "aerial",
+      recommendation: null,
+      booking: { phase: "idle", ticket: null },
+    });
+  },
+
   setSeatsStatus: (statuses) =>
     set((s) => {
       const screening = s.screening;
