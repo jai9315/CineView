@@ -8,6 +8,7 @@ import {
   ROWS,
   LAST_ROW_Z,
 } from "@/config/theatreConfig";
+import { useTheatreStore } from "@/store/useTheatreStore";
 
 const ROOM_Z_MIN = SCREEN.z - 1.5;
 const ROOM_Z_MAX = LAST_ROW_Z + 3.5;
@@ -29,6 +30,13 @@ export default function CinemaEnvironment() {
   }, []);
 
   const halfW = AUDITORIUM.width / 2;
+
+  // Keep the camera cleanly inside the auditorium bounds:
+  //  - Aerial view looks down from below the ceiling, so drop the ceiling.
+  //  - Side view sits outside the +X wall, so drop that (near) wall.
+  const mode = useTheatreStore((s) => s.cameraMode);
+  const showCeiling = mode !== "aerial";
+  const showNearWall = mode !== "side";
 
   return (
     <group>
@@ -81,16 +89,18 @@ export default function CinemaEnvironment() {
         ))
       )}
 
-      {/* Dark acoustic side walls */}
-      {[-1, 1].map((side) => (
-        <mesh
-          key={side}
-          position={[side * halfW, AUDITORIUM.ceilingHeight / 2, ROOM_CENTER_Z]}
-        >
-          <boxGeometry args={[0.6, AUDITORIUM.ceilingHeight, ROOM_DEPTH]} />
-          <meshStandardMaterial color="#0a0e16" roughness={1} />
-        </mesh>
-      ))}
+      {/* Dark acoustic side walls (hide the near wall in side view) */}
+      {[-1, 1].map((side) =>
+        side === 1 && !showNearWall ? null : (
+          <mesh
+            key={side}
+            position={[side * halfW, AUDITORIUM.ceilingHeight / 2, ROOM_CENTER_Z]}
+          >
+            <boxGeometry args={[0.6, AUDITORIUM.ceilingHeight, ROOM_DEPTH]} />
+            <meshStandardMaterial color="#0a0e16" roughness={1} />
+          </mesh>
+        )
+      )}
 
       {/* Back wall */}
       <mesh
@@ -100,14 +110,16 @@ export default function CinemaEnvironment() {
         <meshStandardMaterial color="#080b12" roughness={1} />
       </mesh>
 
-      {/* Ceiling (dark) */}
-      <mesh
-        rotation={[Math.PI / 2, 0, 0]}
-        position={[0, AUDITORIUM.ceilingHeight, ROOM_CENTER_Z]}
-      >
-        <planeGeometry args={[AUDITORIUM.width + 4, ROOM_DEPTH]} />
-        <meshStandardMaterial color="#05070d" roughness={1} side={2} />
-      </mesh>
+      {/* Ceiling (dark) — hidden in aerial view so the top-down look is clear */}
+      {showCeiling && (
+        <mesh
+          rotation={[Math.PI / 2, 0, 0]}
+          position={[0, AUDITORIUM.ceilingHeight, ROOM_CENTER_Z]}
+        >
+          <planeGeometry args={[AUDITORIUM.width + 4, ROOM_DEPTH]} />
+          <meshStandardMaterial color="#05070d" roughness={1} side={2} />
+        </mesh>
+      )}
 
       {/* Wall behind the screen */}
       <mesh position={[0, AUDITORIUM.ceilingHeight / 2, SCREEN.z - 1]}>
