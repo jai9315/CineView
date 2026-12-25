@@ -876,6 +876,7 @@ console.log("\ntoggle: the mapper's click target, then the room is re-read");
   /* The chrome surface content.js touches at load time. */
   win.chrome = {
     runtime: {
+      getURL: name => "chrome-extension://abcdefghijklmnopabcdefghijklmnop/" + name,
       lastError: null,
       onMessage: { addListener: function () {} },
       sendMessage: function (_msg, cb) {

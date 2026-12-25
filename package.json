@@ -44,7 +44,9 @@
     "test:sse-shutdown": "node test/integration/sse-shutdown.mjs",
     "test:http-entrypoint": "node test/integration/http-entrypoint.mjs",
     "test:supervisor-entrypoint": "node test/integration/supervisor-entrypoint.mjs",
-    "test:snapshot-clock-rollback": "tsx test/diagnostics/snapshot-clock-rollback.ts"
+    "test:snapshot-clock-rollback": "tsx test/diagnostics/snapshot-clock-rollback.ts",
+    "extension:build": "node scripts/build-extension.mjs",
+    "test:extension": "node test/logic/popup.test.js && node test/extension/standalone.test.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
@@ -69,8 +71,10 @@
     "@types/three": "0.169.0",
     "autoprefixer": "10.4.20",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "0.25.12",
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.35",
+    "fflate": "0.8.4",
     "jsdom": "^31.3.0",
     "postcss": "^8.5.35",
     "tailwindcss": "3.4.13",

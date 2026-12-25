@@ -13,6 +13,8 @@ import { scaledScreen } from "@/config/theatreGeometry";
 import { createScreenGeometry } from "@/engine/auditorium/renderGeometry";
 import { SCREEN_ASSEMBLY } from "@/engine/auditorium/screenStage";
 
+declare const __CINEVIEW_STANDALONE__: boolean;
+
 const PUBLIC_SAMPLE =
   "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
 
@@ -154,7 +156,7 @@ export default function Screen3D() {
     trailer?.kind === "mp4" ? trailer.url : "/trailer.mp4";
 
   const video = useMemo(() => {
-    if (typeof document === "undefined") return null;
+    if (typeof document === "undefined" || (typeof __CINEVIEW_STANDALONE__ !== "undefined" && __CINEVIEW_STANDALONE__)) return null;
     const v = document.createElement("video");
     v.crossOrigin = "anonymous";
     v.loop = true;

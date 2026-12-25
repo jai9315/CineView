@@ -8,7 +8,7 @@ const tick = () => new Promise(resolve=>setTimeout(resolve,0));
 async function setup(url) {
  const dom = new JSDOM(source('popup.html'),{url:'https://extension.example/popup.html',runScripts:'outside-only'});
  const win=dom.window, sent=[], created=[], saved=[];
- win.chrome={runtime:{sendMessage:(msg,cb)=>{sent.push(msg);cb({ok:true});}},tabs:{query:(q,cb)=>cb([{id:7,url}]),create:details=>created.push(details)},storage:{sync:{get:(defaults,cb)=>cb(defaults),set:(value,cb)=>{saved.push(value);cb?.();}},local:{get:(defaults,cb)=>cb(defaults),set:()=>{}}}};
+ win.chrome={runtime:{getURL:(name)=>'chrome-extension://abcdefghijklmnopabcdefghijklmnop/'+name,sendMessage:(msg,cb)=>{sent.push(msg);cb({ok:true});}},tabs:{query:(q,cb)=>cb([{id:7,url}]),create:details=>created.push(details)},storage:{sync:{get:(defaults,cb)=>cb(defaults),set:(value,cb)=>{saved.push(value);cb?.();}},local:{get:(defaults,cb)=>cb(defaults),set:()=>{}}}};
  win.eval(source('routes.js')); win.eval(source('popup.js')); await tick();
  return {win,sent,created,saved,close:()=>win.close()};
 }
@@ -22,8 +22,6 @@ async function setup(url) {
  assert.match(p.win.document.querySelector('#page-description').textContent,/HTTPS/);p.close();
  p=await setup('https://example.com/');
  assert.equal(p.win.document.querySelector('#open').disabled,true);
- let input=p.win.document.querySelector('#viewer');input.value='http://remote.example/embed';p.win.document.querySelector('#save-viewer').click();await tick();assert.equal(p.saved.length,0);assert.match(p.win.document.querySelector('#status').textContent,/HTTPS/);
- input.value='https://viewer.example/embed';p.win.document.querySelector('#save-viewer').click();await tick();assert.equal(p.saved[0].viewerUrl,'https://viewer.example/embed');
- p.win.document.querySelector('#snapshot').value=JSON.stringify({rows:[],tiers:[]});p.win.document.querySelector('#preview').click();await tick();assert.match(p.created[0].url,/^https:\/\/viewer\.example\/embed#layout=/);p.close();
- console.log('popup: supported, unsupported, message, URL safety and preview passed');
+ p.win.document.querySelector('#snapshot').value=JSON.stringify({rows:[],tiers:[]});p.win.document.querySelector('#preview').click();await tick();assert.match(p.created[0].url,/^chrome-extension:\/\/abcdefghijklmnopabcdefghijklmnop\/viewer\.html#layout=/);p.close();
+ console.log('popup: supported, unsupported, message, local snapshot preview passed');
 })().catch(e=>{console.error(e);process.exitCode=1});

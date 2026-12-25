@@ -947,7 +947,7 @@ console.log("\nlive: 274 seat records with live handlers must become 274 seats")
 
   /* content.js, exactly as the extension loads it. */
   win.chrome = {
-    runtime: { lastError: null, sendMessage: (m, cb) => cb && cb(undefined), onMessage: { addListener: () => {} } },
+    runtime: { getURL: name => "chrome-extension://abcdefghijklmnopabcdefghijklmnop/" + name, lastError: null, sendMessage: (m, cb) => cb && cb(undefined), onMessage: { addListener: () => {} } },
     storage: { sync: { get: (d, cb) => cb(d) } },
   };
   win.eval(read("routes.js"));
@@ -1065,6 +1065,7 @@ console.log("\ninjection: a second copy of the hook is a no-op");
     let muted = false;
     w2.chrome = {
       runtime: {
+      getURL: name => "chrome-extension://abcdefghijklmnopabcdefghijklmnop/" + name,
         lastError: null,
         sendMessage: (msg, cb) => {
           if (msg && msg.type === "CINEVIEW_INJECT_HOOK") {

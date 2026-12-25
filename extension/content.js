@@ -3,7 +3,7 @@
  * CineView 3D: content script
  * ---------------------------------------------------------------------------
  * Injects one compact "View in 3D" button on a live seat-layout page, opens the
- * `/embed` viewer in an overlay when (and only when) the user presses it, and
+ * extension-local viewer in an overlay when (and only when) the user presses it, and
  * applies the user's 3D selection back onto the page's real seat buttons.
  *
  * Rules this file exists to enforce:
@@ -20,7 +20,7 @@
 (function () {
   "use strict";
 
-  var DEFAULT_VIEWER = "http://localhost:3000/embed";
+  var DEFAULT_VIEWER = chrome.runtime.getURL("viewer.html");
 
   /** Route rules live in routes.js so the popup cannot disagree with us. */
   var ROUTES = window.CineViewRoutes || null;
@@ -274,25 +274,9 @@
   /* ------------------------------------------------------------------ */
 
   function loadSettings() {
-    try {
-      chrome.storage.sync.get({ viewerUrl: DEFAULT_VIEWER }, function (v) {
-        if (v && v.viewerUrl) state.viewerUrl = String(v.viewerUrl);
-        sync();
-      });
-    } catch (e) {
-      sync();
-    }
-  }
-
-  // A saved viewer preference takes effect the next time the overlay opens.
-  // Do not tear down an active interaction while the popup is being edited.
-  if (chrome.storage && chrome.storage.onChanged) {
-    chrome.storage.onChanged.addListener(function (changes, area) {
-      if (area === "sync" && changes.viewerUrl) {
-        state.viewerUrl = String(changes.viewerUrl.newValue || DEFAULT_VIEWER);
-        state.viewerNeedsReload = true;
-      }
-    });
+    // Ignore older saved network viewer URLs: this version always uses its
+    // own packaged viewer, including after an extension upgrade.
+    sync();
   }
 
   /* ------------------------------------------------------------------ */
@@ -832,15 +816,14 @@
     // Start loading the viewer only now that the chrome is in the document, so
     // a slow navigation never holds up the visible overlay.
     try {
-      var frameUrl = new URL(state.viewerUrl);
-      var loopback = ["localhost", "127.0.0.1", "[::1]"].indexOf(frameUrl.hostname) !== -1;
-      if (frameUrl.username || frameUrl.password || (frameUrl.protocol !== "https:" && !(frameUrl.protocol === "http:" && loopback))) throw new Error("Viewer must use HTTPS or loopback HTTP");
+      var frameUrl = new URL(DEFAULT_VIEWER);
       frameUrl.searchParams.set("parentOrigin", location.origin);
-      state.viewerOrigin = frameUrl.origin;
+      // Use the extension's actual origin, never a saved or page-provided URL.
+      state.viewerOrigin = chrome.runtime.getURL("").replace(/\/$/, "");
       state.frameUrl = frameUrl.href;
       iframe.src = state.frameUrl;
     } catch (e) {
-      showError({title:"Invalid viewer URL",detail:"Use HTTPS, or HTTP on localhost."});
+      showError({title:"Viewer unavailable",detail:"Reload the extension and the booking page, then retry."});
     }
   }
 
@@ -957,7 +940,7 @@
         title: "The 3D viewer did not respond",
         detail:
           "This overlay embeds " + state.viewerUrl + " and it did not answer within five seconds. " +
-          "Start the CineView app, check the viewer address in the extension popup, then retry.",
+          "Reload the extension and the booking tab, then retry.",
         counts: [
           ["Viewer address", state.viewerUrl],
           ["Frame loaded", state.frameLoaded ? "yes" : "no"],
@@ -1002,7 +985,7 @@
             detail:
               "The frame loaded but never acknowledged the seat map. The app at " +
               state.viewerUrl +
-              " may be down, or the extension may need the tab reloaded.",
+              " did not respond; reload the extension and booking tab.",
             counts: [
               ["Viewer address", state.viewerUrl],
               ["Handshake attempts", String(attempts)],

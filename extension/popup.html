@@ -28,22 +28,14 @@
 
     <details id="guide" class="disclosure">
       <summary><span>Getting started</span><span aria-hidden="true">+</span></summary>
-      <ol><li>Start the CineView viewer, or set a trusted viewer URL below.</li><li>Open a BookMyShow or District seat-layout page and wait for the map.</li><li>Choose <strong>Open 3D viewer</strong>, then verify every choice on the booking site.</li></ol>
+      <ol><li>Install the extension and reload any booking tab that was already open.</li><li>Open a BookMyShow or District seat-layout page and wait for the map.</li><li>Choose <strong>Open 3D viewer</strong>, then verify every choice on the booking site.</li></ol>
       <p class="notice">Adapters are experimental and may not work on every page. Cinema websites handle reservations and payment.</p>
       <button id="dismiss-guide" class="text-button" type="button">Got it</button>
     </details>
 
     <details class="disclosure">
-      <summary><span>Viewer settings</span><span aria-hidden="true">+</span></summary>
-      <label for="viewer">Viewer URL</label>
-      <input id="viewer" type="url" spellcheck="false" autocomplete="off" aria-describedby="viewer-help">
-      <p id="viewer-help" class="help">HTTPS, or HTTP on localhost. Only use a viewer you trust: it receives the seat map.</p>
-      <button id="save-viewer" class="secondary" type="button">Save viewer URL</button>
-    </details>
-
-    <details class="disclosure">
       <summary><span>Preview a layout snapshot</span><span aria-hidden="true">+</span></summary>
-      <p class="help">For development or offline data inspection. The viewer must be running; this is not live inventory.</p>
+      <p class="help">For development or offline data inspection. Opens the packaged viewer; this is not live inventory.</p>
       <label for="snapshot">CineView layout JSON</label>
       <textarea id="snapshot" placeholder="Paste layout JSON" spellcheck="false"></textarea>
       <label for="file">Or choose a JSON file</label><input id="file" type="file" accept="application/json,.json">

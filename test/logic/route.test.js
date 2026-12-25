@@ -32,6 +32,7 @@ async function makePage(url) {
       local: { get: (d, cb) => cb(d), set: (v, cb) => cb && cb() },
     },
     runtime: {
+      getURL: name => "chrome-extension://abcdefghijklmnopabcdefghijklmnop/" + name,
       onMessage: { addListener: (fn) => { win.__listener = fn; } },
     },
   };
@@ -498,7 +499,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("the hook matches every bookmyshow page, not only seat layouts",
       !!hookScript && (hookScript.matches || []).some((m) => /bookmyshow\.com\/\*/.test(m)),
       hookScript && hookScript.matches);
-    check("the manifest version moved with the fix", manifest.version === "2.0.1", manifest.version);
+    check("the manifest version moved with the fix", manifest.version === "2.1.0", manifest.version);
 
     /* The parse body must declare every variable it assigns. `rows` was
        assigned without a declaration, which is a ReferenceError under strict

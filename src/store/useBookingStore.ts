@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { reconciliationTrace as trace } from "@/lib/reconciliationTrace";
 // The isolated browser compilation tests intentionally omit Node ambient types.
+declare const __CINEVIEW_STANDALONE__: boolean;
 declare const process: {env: {NEXT_PUBLIC_CINEVIEW_TEST_TRACE?: string}};
 import type {
   AuditoriumGrid,
@@ -775,6 +776,13 @@ export const useBookingStore = create<BookingState>((set, get) => ({
     const key = `${rawTitle}\u0000${sourceUrl ?? ""}\u0000${s.trailerOverride}`;
     if (key === s.trailerQueryKey) return;
     set({ trailerQueryKey: key });
+
+    // The extension is self-contained: never contact a trailer service or
+    // embed remote players. The modeled seat view works with a blank screen.
+    if (typeof __CINEVIEW_STANDALONE__ !== "undefined" && __CINEVIEW_STANDALONE__) {
+      set({ trailer: null, trailerLabel: "Trailer unavailable in standalone extension" });
+      return;
+    }
 
     // Manual override: an instantly applied YouTube preview, no network.
     if (s.trailerOverride) {

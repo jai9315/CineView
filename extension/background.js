@@ -6,21 +6,6 @@
  * sleeping service worker cannot break the flow.
  */
 
-const DEFAULTS = {
-  // Where the /embed viewer is served. Point this at the deployed origin once
-  // the app is hosted, or keep localhost while developing.
-  viewerUrl: "http://localhost:3000/embed",
-};
-
-/* The `autoOpen` setting is gone. The overlay never opens without a click, so
-   there is nothing left for it to configure. */
-
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.sync.get(DEFAULTS, (v) => {
-    chrome.storage.sync.set({ ...DEFAULTS, ...v });
-  });
-});
-
 /**
  * Relay a popup request to the active tab's content script.
  *
