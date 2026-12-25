@@ -13,6 +13,8 @@ import type { GridLayout, RecommendMode } from "@/types";
 import type { AuditoriumSpec } from "@/engine/auditorium/schema";
 import { CloseIcon } from "@/components/ui/icons";
 
+declare const __CINEVIEW_STANDALONE__: boolean;
+
 interface Props {
   title:string; subtitle?:string; meta?:ReactNode; actions?:ReactNode;
   layout:GridLayout|null; spec?:AuditoriumSpec; selectedIds:string[];
@@ -24,6 +26,7 @@ type Drawer='Seat'|'Finder'|'Trailer'|'Analysis';
 const tool='shrink-0 rounded px-2 py-1.5 text-xs text-slate-200 hover:bg-ink-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400';
 
 export default function ViewerShell({title,subtitle,meta,actions,layout,spec,selectedIds,onToggleSeat,onHoverSeat,screenLabel,children,embed=false,embedCanApply=true,onApply}:Props) {
+  const standalone = typeof __CINEVIEW_STANDALONE__ !== 'undefined' && __CINEVIEW_STANDALONE__;
   const low=useLowGraphics(), [view,setView]=useState<View>('stage'), [drawerOpen,setDrawerOpen]=useState(false),[tab,setTab]=useState<Drawer>('Seat');
   const s=useBookingStore();
   const focused=s.screening?.seats.find(x=>x.id===(s.hoveredSeatId ?? s.focusedSeatId));
@@ -61,9 +64,10 @@ export default function ViewerShell({title,subtitle,meta,actions,layout,spec,sel
             <label className="block">Eye above row floor: {s.viewerProfile.seatedEyeHeightM.toFixed(2)} m<input className="block w-full" aria-label="Eye height above row floor" type="range" min="0.75" max="1.45" step="0.01" value={s.viewerProfile.seatedEyeHeightM} onChange={e=>s.setViewerProfile({id:'custom',name:'Custom',seatedEyeHeightM:Number(e.target.value)})}/></label>
             <label className="block">Screen size: {s.screenScale.toFixed(2)}×<input className="block w-full" aria-label="Screen size" type="range" min="0.8" max="1.3" step="0.05" value={s.screenScale} onChange={e=>s.setScreenScale(Number(e.target.value))}/></label>
             <button className="rounded border border-ink-600 px-2 py-1" type="button" onClick={()=>s.setCameraMode('side')}>Side View</button>
+            {embed && <div><button type="button" className="rounded border border-ink-600 px-2 py-1" aria-pressed={s.showIllustrativeAudience} onClick={()=>useBookingStore.setState({showIllustrativeAudience:!s.showIllustrativeAudience})}>{s.showIllustrativeAudience?'Hide illustrative audience':'Show illustrative audience'}</button><p className="text-slate-400">Figures are illustrative, not confirmed occupants.</p></div>}
             <p className="text-slate-400">Sightlines and dimensions are modeled, not a physical survey.</p></div>}
           {tab==='Finder' && <div className="space-y-3"><h2 className="text-sm font-semibold">Smart Seat Finder</h2><p className="text-slate-400">Heuristic suggestions based on the modeled layout, not a guarantee of the best view.</p><div className="flex flex-wrap gap-2">{([['bestOverall','Best Overall'],['immersion','Immersion'],['aisleAccess','Aisle']] as const).map(([mode,label])=><button key={mode} className="rounded border border-ink-600 px-2 py-1" type="button" onClick={()=>choose(mode)}>{label}</button>)}<button type="button" className="rounded border border-ink-600 px-2 py-1" onClick={()=>setTab('Analysis')}>Group</button></div>{s.recommendation&&<p>{s.recommendation.reason}</p>}</div>}
-          {tab==='Trailer' && <div className="space-y-3"><h2 className="text-sm font-semibold">Trailer preview</h2><p>{s.trailerLabel}</p><div className="flex gap-2"><button className="rounded border border-ink-600 px-2 py-1" onClick={s.toggleTrailerPlay}>{s.trailerPlaying?'Pause':'Play'}</button><button className="rounded border border-ink-600 px-2 py-1" onClick={s.toggleTrailerMute}>{s.trailerMuted?'Unmute':'Mute'}</button></div><label className="block">YouTube URL or ID<input className="mt-1 w-full bg-ink-800 p-2" value={s.trailerOverride} onChange={e=>s.setTrailerOverride(e.target.value)}/></label></div>}
+          {tab==='Trailer' && <div className="space-y-3"><h2 className="text-sm font-semibold">Trailer preview</h2><p>{s.trailerLabel}</p><div className="flex gap-2"><button className="rounded border border-ink-600 px-2 py-1" onClick={s.toggleTrailerPlay}>{s.trailerPlaying?'Pause':'Play'}</button><button className="rounded border border-ink-600 px-2 py-1" onClick={s.toggleTrailerMute}>{s.trailerMuted?'Unmute':'Mute'}</button></div>{standalone ? <><p className="text-slate-400">No automatic trailer is available. Choose a local MP4 or WebM you have permission to play; it stays in your browser. Playback depends on browser codec support.</p><label className="block">Choose local video<input className="mt-1 block w-full" type="file" accept="video/mp4,video/webm,.mp4,.webm" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(!["video/mp4","video/webm"].includes(file.type) && !(file.type==="" && /\.(mp4|webm)$/i.test(file.name))){s.setLocalTrailer(null);return;}s.setLocalTrailer(URL.createObjectURL(file));e.currentTarget.value="";}}/></label><button className="rounded border border-ink-600 px-2 py-1" onClick={()=>s.setLocalTrailer(null)}>Clear video</button></> : <label className="block">YouTube URL or ID<input className="mt-1 w-full bg-ink-800 p-2" value={s.trailerOverride} onChange={e=>s.setTrailerOverride(e.target.value)}/></label>}</div>}
           <div className={tab==='Analysis'?'':'hidden'}><ExperienceIntelligence embed={embed}/><ViewingControls embed={embed}/><div id="viewer-model-controls"/></div>
         </div>
       </aside>

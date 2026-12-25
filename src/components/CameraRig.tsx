@@ -35,7 +35,7 @@ interface Framing {
  * *occupied* columns, so an asymmetric auditorium still gets a balanced
  * establishing shot; the radii are clamped inside the shell.
  */
-function frameFor(layout: GridLayout): Framing {
+export function frameFor(layout: GridLayout): Framing {
   const seatSlots = layout.slots.filter((s) => s.entry.kind === "row");
   const first = seatSlots[0];
   const last = seatSlots[seatSlots.length - 1];
@@ -52,7 +52,7 @@ function frameFor(layout: GridLayout): Framing {
       maxUp / Math.max(0.2, Math.cos(AERIAL.phi)),
       maxBack / Math.max(0.2, Math.sin(AERIAL.phi))
     ),
-    6,
+    0.5,
     20
   );
 

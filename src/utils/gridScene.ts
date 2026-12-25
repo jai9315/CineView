@@ -1,4 +1,5 @@
 import type { GridLayout, GridRowSlot, GridSeatRow } from "@/types";
+import { UNIC } from "@/config/theatreConfig";
 
 /**
  * ---------------------------------------------------------------------------
@@ -183,6 +184,19 @@ export function walkwaysFromLayout(layout: GridLayout): Walkway[] {
         rowIndex: slot.index,
       });
       return;
+    }
+    // The solver reserves side aisles only when the source grid explicitly
+    // provides them. Their strips follow every row's modeled elevation.
+    if (layout.wallSideAisles) {
+      for (const side of [-1, 1]) out.push({
+        key: `wa-side-${slot.index}-${side}`,
+        x: side * (layout.seatHalfSpan + UNIC.AISLE_W / 2),
+        y: slot.y + 0.008,
+        z: slot.z,
+        width: UNIC.AISLE_W - 0.04,
+        depth: slot.depth * 0.9,
+        rowIndex: slot.index,
+      });
     }
     const runs = rowWalkwayRuns(layout, slot.entry);
     const span = rowSpan(slot.entry);

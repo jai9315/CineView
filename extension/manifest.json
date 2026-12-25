@@ -90,6 +90,6 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'; frame-src 'none'; media-src 'none';"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'; frame-src 'none'; media-src blob:;"
   }
 }

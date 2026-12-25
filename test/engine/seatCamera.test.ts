@@ -3,6 +3,7 @@ import { AUDITORIUM_PRESETS } from '@/engine/auditorium/presets';
 import { screeningFromSpec } from '@/engine/auditorium/screening';
 import { activeScreenCenter } from '@/config/theatreGeometry';
 import { CHAIR_SPECS, chairParts, headrestTop } from '@/components/Seats3D';
+import { frameFor } from '@/components/CameraRig';
 import { viewerEyePosition, SEATED_EYE_FORWARD_M, VIEWER_PROFILES } from '@/engine/viewing/optics';
 
 describe('seated camera geometry',()=>{
@@ -31,12 +32,28 @@ export function syntheticHall() {
  return screeningFromPayload({movieTitle:'Synthetic',theatreInfo:'Unsurveyed',screenPosition:'top',tiers:[{name:'Standard',price:200,rowLabels:rows.map(r=>r.rowLabel)}],rows});
 }
 
+describe('aerial camera framing',()=>{
+ it.each([4,8,12])('keeps the camera inside the back wall for %i rows',count=>{
+  const rows=Array.from({length:count},(_,i)=>({rowLabel:String.fromCharCode(65+i),rowIndex:i,hasCrossAisleBefore:false,tierName:'Standard',price:0,seats:Array.from({length:8},(_,j)=>({id:`${i}-${j}`,label:String(j+1),colIndex:j,status:'available' as const,domKey:`${i}-${j}`}))}));
+  const {layout}=screeningFromPayload({movieTitle:'Synthetic',theatreInfo:'Unsurveyed',screenPosition:'bottom',tiers:[{name:'Standard',price:0,rowLabels:rows.map(r=>r.rowLabel)}],rows});
+  const f=frameFor(layout), cameraZ=f.look.z+f.aerialRadius*Math.sin(0.9),cameraY=f.look.y+f.aerialRadius*Math.cos(0.9);
+  expect(cameraZ).toBeLessThanOrEqual(layout.zMax-0.99);
+  expect(cameraY).toBeLessThanOrEqual(layout.ceilingHeight-0.99);
+ });
+});
+
 describe('chair geometry and synthetic stadium rake',()=>{
  it('matches the actual backrest mesh top and never draws the focused chair at low eye heights',()=>{
   for(const spec of Object.values(CHAIR_SPECS)) {
    const parts=chairParts(spec),back=parts.find(part=>part.name==='backrest')!;
    back.geom.computeBoundingBox();
    expect(back.geom.boundingBox!.max.y).toBeCloseTo(headrestTop(spec),6);
+   const box=back.geom.boundingBox!;
+   // A backrest must extend vertically from near the pan rather than being
+   // a shallow strip at headrest height.
+   expect(box.min.y).toBeLessThan(spec.panY + 0.03);
+   expect(box.max.y-box.min.y).toBeGreaterThan(0.4);
+   expect(box.max.y-box.min.y).toBeGreaterThan(box.max.z-box.min.z);
    expect(headrestTop(spec)).toBeGreaterThanOrEqual(0.86);expect(headrestTop(spec)).toBeLessThanOrEqual(0.90);
    parts.forEach(part=>part.geom.dispose());
   }

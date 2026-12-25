@@ -149,32 +149,30 @@ export function chairParts(spec: ChairSpec): ChairPart[] {
   const crownY = pivotY + backH * 0.88;
   const bottomY = pivotY - 0.05;
 
+  // Loft along height, not along the almost-flat depth of a reclined back.
+  // The loft helper's Z axis becomes the chair's Y axis after rotation. Its
+  // cross-section Y coordinate becomes chair depth, retaining the shared
+  // backrest optical envelope and the same seat positions and row geometry.
   const backSections: { z: number; halfWidth: number; y0: number; y1: number }[] = [];
-  const steps = 9;
+  const topY = crownY + pillow;
+  const steps = 10;
   for (let i = 0; i <= steps; i++) {
-    const f = i / steps; // 0 = seat junction, 1 = crown
-    const y = bottomY + (crownY + 0.02 - bottomY) * f;
-    // Rearward travel measured from the pivot, plus a lumbar swell low down.
+    const f = i / steps;
+    const y = bottomY + (topY - bottomY) * f;
     const lean = Math.max(0, y - pivotY) * Math.tan(tilt);
-    const lumbar = Math.sin(Math.min(1, f * 1.25) * Math.PI) * 0.04;
-    const z = backZ + lean - lumbar;
-    const halfWidth =
-      W * 0.45 * (1 - 0.14 * Math.pow(f, 2.5)) * (1 + 0.02 * Math.sin(f * Math.PI));
-    backSections.push({ z, halfWidth, y0: y - 0.15, y1: y + 0.02 });
+    const depth = backZ + lean;
+    const halfWidth = W * (0.45 - 0.12 * Math.pow(f, 3));
+    const halfDepth = 0.035 + (f > 0.82 ? 0.015 : 0);
+    backSections.push({ z: y - bottomY, halfWidth, y0: -depth - halfDepth, y1: -depth + halfDepth });
   }
-  // Headrest pillow: a fatter, softer cap. Standard chairs stop level with the
-  // crown; recliners carry an oversized pillow that rises slightly above it.
-  backSections.push({
-    z: backZ + (crownY - pivotY) * Math.tan(tilt) + (spec.luxe ? 0.05 : 0.0),
-    halfWidth: W * 0.33 * (spec.luxe ? 1.08 : 1),
-    y0: crownY - 0.03,
-    y1: crownY + pillow,
-  });
+  const uprightBack = loftGeometry({ sections: backSections, cornerRadius: 0.035 });
+  uprightBack.rotateX(-Math.PI / 2);
+  uprightBack.translate(0, bottomY, 0);
 
   parts.push({
     name: "backrest",
     geom: merge([
-      loftGeometry({ sections: backSections, cornerRadius: 0.055 }),
+      uprightBack,
       // sculpted headrest cheeks flanking the pillow
       ...[-1, 1].map((side) => {
         const g = slab(W * 0.16, pillow * 0.82, 0.12, 0.055, 0.025);
@@ -965,6 +963,7 @@ export default function Seats3D() {
   const hallSpec=useBookingStore(s=>s.screening?.spec);
   const viewer=useBookingStore(s=>s.viewerProfile);
   const scenarioMode=useBookingStore(s=>s.occupancyScenario.mode);
+  const showAudience=useBookingStore(s=>!s.screening?.embed || s.showIllustrativeAudience);
   const colors=useMemo(()=>activeOverlay==='acoustics'?acousticView(hallSpec,viewer)?.colors:undefined,[activeOverlay,hallSpec,viewer]);
   
   const byCategory = useMemo(() => {
@@ -1003,7 +1002,7 @@ export default function Seats3D() {
         <mesh rotation={[-Math.PI/2,0,0]}><ringGeometry args={[s.accessibility==='wheelchair'?0.35:0.22,s.accessibility==='wheelchair'?0.42:0.27,24]}/><meshBasicMaterial color={s.accessibility==='wheelchair'?'#5db9f4':'#ead17a'} side={THREE.DoubleSide}/></mesh>
         {s.accessibility==='wheelchair' && <mesh position={[0,0.22,0]} rotation={[0,0,Math.PI/2]}><torusGeometry args={[0.19,0.025,8,24]}/><meshBasicMaterial color="#b9e6ff"/></mesh>}
       </group>)}
-      {scenarioMode==='live' && <Audience key={`${showtimeId}:${booked.length}`} seats={booked} />}
+      {scenarioMode==='live' && showAudience && <Audience key={`${showtimeId}:${booked.length}`} seats={booked} />}
       <BestSeatGuide />
       <SelectionOverlays />
     </group>

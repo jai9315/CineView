@@ -148,6 +148,7 @@ function drawCanvas(canvas: HTMLCanvasElement) {
 
 export default function Screen3D() {
   const trailer = useBookingStore((s) => s.trailer);
+  const standalone = typeof __CINEVIEW_STANDALONE__ !== "undefined" && __CINEVIEW_STANDALONE__;
   const youtubeId = trailer?.kind === "youtube" ? trailer.videoId : null;
   // The picture source: the resolved mp4 (registry / fallback / the
   // catalogue's per-movie sample) or the built-in default reel while the
@@ -156,7 +157,7 @@ export default function Screen3D() {
     trailer?.kind === "mp4" ? trailer.url : "/trailer.mp4";
 
   const video = useMemo(() => {
-    if (typeof document === "undefined" || (typeof __CINEVIEW_STANDALONE__ !== "undefined" && __CINEVIEW_STANDALONE__)) return null;
+    if (typeof document === "undefined" || (standalone && !(trailer?.kind === "mp4" && trailer.source === "user-file" && trailer.url.startsWith("blob:")))) return null;
     const v = document.createElement("video");
     v.crossOrigin = "anonymous";
     v.loop = true;
@@ -165,7 +166,7 @@ export default function Screen3D() {
     v.src = mp4Url;
     v.load();
     return v;
-  }, [mp4Url]);
+  }, [mp4Url, standalone, trailer]);
 
   const canvas = useMemo(() => {
     const c = document.createElement("canvas");
@@ -235,9 +236,15 @@ export default function Screen3D() {
     const onCanPlay = () => {
       setVideoReady(true);
       setUseVideo(true);
+      const active = useBookingStore.getState().trailer;
+      if (standalone && active?.kind === "mp4" && active.url === mp4Url) useBookingStore.setState({trailerLabel:"Local video loaded"});
     };
     const onError = () => {
-      if (!triedPublic) {
+      if (standalone) {
+        setUseVideo(false);
+        const active = useBookingStore.getState().trailer;
+        if (active?.kind === "mp4" && active.url === mp4Url) useBookingStore.setState({trailerLabel:"Video unavailable or unsupported; choose another local file"});
+      } else if (!triedPublic) {
         triedPublic = true;
         video.src = PUBLIC_SAMPLE;
         video.load();
@@ -253,7 +260,7 @@ export default function Screen3D() {
       video.removeEventListener("canplay", onCanPlay);
       video.removeEventListener("error", onError);
     };
-  }, [video, youtubeId]);
+  }, [video, youtubeId, standalone, mp4Url]);
 
   // Apply HUD play/pause + mute to the video element.
   useEffect(() => {

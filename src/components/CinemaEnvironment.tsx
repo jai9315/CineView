@@ -266,6 +266,15 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
         </mesh>
       ))}
 
+      {/* Narrow nosing strips follow existing modeled voids and each riser;
+          no new aisle is inferred where the source layout has seats. */}
+      {walkways.filter(w => !w.key.startsWith("wa-aisle-") && w.width > 0.5).map(w => (
+        <mesh key={`nosing-${w.key}`} position={[w.x, w.y + 0.003, w.z - w.depth / 2 + 0.04]}>
+          <boxGeometry args={[Math.max(0.1, w.width - 0.08), 0.012, 0.025]} />
+          <meshStandardMaterial color="#665340" emissive="#bc8242" emissiveIntensity={0.32} roughness={0.8} />
+        </mesh>
+      ))}
+
       {/* Aisle step lights: a small warm recessed disc at the front edge of
           every walkway strip — a whisper of amber, never a runway light. */}
       {walkways

@@ -194,6 +194,8 @@ interface BookingState {
   focusedSeatId: string | null;
   hoveredSeatId: string | null;
   cameraMode: CameraMode;
+  /** Opt-in illustrative people on external seat maps; not evidence of attendance. */
+  showIllustrativeAudience: boolean;
   /**
    * User screen-size multiplier (0.8–1.3) for the Adjusting Screen Size
    * control: PLF/Laser halls render bigger, small screens smaller, and every
@@ -268,6 +270,8 @@ interface BookingState {
   syncTrailer: () => void;
   /** Preview a pasted YouTube URL/id on the 3D screen ("" clears it). */
   setTrailerOverride: (value: string) => void;
+  /** Object URL from an explicitly selected local video; never persisted. */
+  setLocalTrailer: (url: string | null) => void;
   toggleCompare: () => void;
   setViewingEnabled: (enabled:boolean)=>void;
   setViewerProfile: (profile:ViewerProfile)=>void;
@@ -303,6 +307,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   hoveredSeatId: null,
   cameraMode: "aerial",
   screenScale: 1,
+  showIllustrativeAudience: false,
   trailerPlaying: true,
   trailerMuted: true,
   trailer: null,
@@ -780,9 +785,10 @@ export const useBookingStore = create<BookingState>((set, get) => ({
     // The extension is self-contained: never contact a trailer service or
     // embed remote players. The modeled seat view works with a blank screen.
     if (typeof __CINEVIEW_STANDALONE__ !== "undefined" && __CINEVIEW_STANDALONE__) {
-      set({ trailer: null, trailerLabel: "Trailer unavailable in standalone extension" });
-      return;
-    }
+      const previous = get().trailer;
+      if (previous?.kind === "mp4" && previous.source === "user-file" && previous.url.startsWith("blob:")) URL.revokeObjectURL(previous.url);
+      set({ trailer: null, trailerLabel: "No trailer selected" });
+    } else {
 
     // Manual override: an instantly applied YouTube preview, no network.
     if (s.trailerOverride) {
@@ -832,6 +838,17 @@ export const useBookingStore = create<BookingState>((set, get) => ({
         }
       })
       .catch(applyFallback);
+    }
+  },
+
+  setLocalTrailer: (url) => {
+    const previous = get().trailer;
+    if (previous?.kind === "mp4" && previous.source === "user-file" && previous.url.startsWith("blob:") && previous.url !== url) URL.revokeObjectURL(previous.url);
+    if (!url || !url.startsWith("blob:")) {
+      set({ trailer: null, trailerLabel: "No trailer selected" });
+      return;
+    }
+    set({ trailer: { kind: "mp4", url, title: "User-selected local video", source: "user-file" }, trailerLabel: "Loading local video…", trailerPlaying: true });
   },
 
   setTrailerOverride: (value) => {

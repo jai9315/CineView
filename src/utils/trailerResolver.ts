@@ -364,7 +364,7 @@ export interface TrailerResultMp4 {
   kind: "mp4";
   url: string;
   title: string;
-  source: "registry" | "fallback";
+  source: "registry" | "fallback" | "user-file";
 }
 
 export interface TrailerResultYoutube {
